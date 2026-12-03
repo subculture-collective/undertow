@@ -16,21 +16,21 @@
     "worker:start": "node --env-file-if-exists=.env dist/worker/index.js"
   },
   "dependencies": {
-    "@better-auth/api-key": "^1.7.27",
+    "@better-auth/api-key": "^1.7.29",
     "@hono/node-server": "^2.1.11",
     "@hono/zod-openapi": "^1.6.3",
-    "@scalar/hono-api-reference": "^0.12.24",
+    "@scalar/hono-api-reference": "^0.12.26",
     "better-auth": "^1.7.15",
     "drizzle-orm": "^0.45.3",
-    "hono": "^4.13.20",
-    "nodemailer": "^10.6.1",
+    "hono": "^4.13.23",
+    "nodemailer": "^10.6.2",
     "pg": "^8.23.0",
     "playwright-core": "^1.65.1",
     "stripe": "^23.2.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@types/node": "^26.6.3",
+    "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
