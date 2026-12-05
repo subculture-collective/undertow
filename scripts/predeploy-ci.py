@@ -13,7 +13,7 @@ import time
 import uuid
 
 ROOT = Path('/srv/apps/undertow')
-STATE = Path.home() / '.local/state/fleet-deploy/undertow'
+STATE = ROOT / 'deploy/state'
 BACKUPS = Path('/srv/recovery/backups/undertow-ci')
 REPOSITORY = 'https://git.subcult.tv/subculture-collective/undertow'
 DATABASE_URL = 'postgres://undertow_fixture:fixture-only-password@database:5432/undertow_fixture'
@@ -185,7 +185,9 @@ def qualify(image, revision):
         run(['docker', 'exec', 'undertow-api-1', 'tar', '-C', '/app/server/data/renders', '-cf', '-', '.'], output=output)
     quiescent(); save('encrypted-offhost-backup')
     paths = [dump, media, ROOT / 'deploy/undertow.env', Path(__file__),
-             Path.home() / '.config/fleet-deploy/undertow.json', Path.home() / '.config/fleet-deploy/undertow-compose.json']
+             ROOT / 'deploy/profile.json', ROOT / 'deploy/compose.json']
+    # restic 0.18 skips a missing path and still exits 0; refuse instead.
+    assert all(path.is_file() and not path.is_symlink() for path in paths), 'Back up existing real files, not links'
     events = restic(['backup', '--json', '--tag', 'undertow', '--tag', 'ci-deploy', *map(str, paths)])
     summary = next(json.loads(line) for line in events.splitlines() if json.loads(line).get('message_type') == 'summary')
     checkpoint['offhost_snapshot'] = summary['snapshot_id']

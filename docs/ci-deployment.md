@@ -16,7 +16,9 @@ native database admission is required before image-only rollback is safe again.
 ## Data gate
 
 The versioned `scripts/predeploy-ci.py` hook must be installed from the exact
-green merged source at the path/hash in the host registration. A missing hook
+green merged source at the path/hash in the host registration. It is installed
+root-owned at `/usr/local/lib/fleet-deploy/undertow/<file SHA-256>/predeploy-ci.py`,
+and the profile's `pre_deploy_command` names that path. A missing hook
 fails before activation. It checks the original private environment-file hash,
 compares all migration files and the compiled migrator with the live API, and
 takes a native consistent custom-format PostgreSQL dump plus the quiescent render
@@ -48,9 +50,9 @@ owns its review/rotation on February 3, 2027. Gitea stores only
 `HOMELAB_DEPLOY_KEY` and `HOMELAB_KNOWN_HOSTS` for deployment; native credentials
 stay in `/srv/apps/undertow/deploy/undertow.env`.
 
-Private profile/baseline files are `~/.config/fleet-deploy/undertow.json` and
-`~/.config/fleet-deploy/undertow-compose.json`. Registration and receipts live
-under `~/.local/state/fleet-deploy/undertow/`. Data qualification checkpoints and
+Private profile/baseline files are `/srv/apps/undertow/deploy/profile.json` and
+`/srv/apps/undertow/deploy/compose.json`. Registration and receipts live
+under `/srv/apps/undertow/deploy/state/`. Data qualification checkpoints and
 archives live under `/srv/recovery/backups/undertow-ci/`. The baseline keeps
 references to the original private environment file instead of copying values.
 
