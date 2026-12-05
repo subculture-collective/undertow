@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TARGET: onnwee@100.97.213.1
+  TARGET: onnwee@100.122.18.109
   DEPLOY_REVISION: ${{ github.sha }}
 
 jobs:
