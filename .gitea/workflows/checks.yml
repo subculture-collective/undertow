@@ -27,6 +27,9 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
+        env:
+          # Skip onnxruntime-node's CUDA download from api.nuget.org; nothing here uses it.
+          ONNXRUNTIME_NODE_INSTALL: skip
       - run: npm --prefix server ci
       - name: Audit frontend dependencies
         run: npm audit --audit-level=high

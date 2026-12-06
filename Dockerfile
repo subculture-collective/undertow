@@ -5,7 +5,9 @@
 FROM node:24-alpine AS web
 WORKDIR /web
 COPY package.json package-lock.json ./
-RUN npm ci
+# onnxruntime-node (from @huggingface/transformers) downloads its CUDA provider from
+# api.nuget.org on linux/x64. The editor runs ONNX in the browser, so skip that download.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm ci
 COPY index.html render.html styleguide.html terms.html privacy.html vite.config.ts tsconfig.json ./
 COPY public ./public
 COPY scripts/stems/fetch-model.sh ./scripts/stems/fetch-model.sh
