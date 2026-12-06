@@ -44,10 +44,12 @@ separate schedules.
 
 ## Scope and recovery
 
-The scoped key permits only Kvant's LAN source, the pinned receiver and the
-`undertow` profile. It refuses a shell and worker-service selection. The operator
-owns its review/rotation on February 3, 2027. Gitea stores only
-`HOMELAB_DEPLOY_KEY` and `HOMELAB_KNOWN_HOSTS` for deployment; native credentials
+The scoped key permits only tailnet sources (`from="100.64.0.0/10"`), the
+pinned receiver and the `undertow` profile. It refuses a shell and
+worker-service selection. The operator owns its review/rotation on February 3,
+2027. The GitHub Actions deploy job runs in the `production` environment, which
+only `main` can use, and reads `DEPLOY_TARGET`, `HOMELAB_DEPLOY_KEY` and
+`HOMELAB_KNOWN_HOSTS` from it; Gitea holds no deploy secrets. Native credentials
 stay in `/srv/apps/undertow/deploy/undertow.env`.
 
 Private profile/baseline files are `/srv/apps/undertow/deploy/profile.json` and
