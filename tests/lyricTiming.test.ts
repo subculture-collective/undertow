@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { linesFromCues, linesFromText, moveLine, setEnd, setStart, stampLine, toCues } from '../src/audio/lyricTiming';
+import { linesFromCues, linesFromPaste, linesFromText, moveLine, setEnd, setStart, stampLine, toCues } from '../src/audio/lyricTiming';
 import { parseLrc, parseSubtitles, toLrc } from '../src/audio/lyrics';
 
 it('saves unedited lines as LRC that parses back to the same cues', () => {
@@ -50,4 +50,17 @@ it('ends a line no later than the next one starts, as LRC will', () => {
   const cues = toCues(lines);
   expect(cues.map((c) => [c.start, c.end])).toEqual([[1.5, 3], [3, 5], [5, 10]]);
   expect(parseLrc(toLrc(cues))).toEqual(cues.map((c) => ({ ...c, words: undefined })));
+});
+
+it('keeps the times of pasted text that already has them', () => {
+  expect(toCues(linesFromPaste('[00:12.00]Hello there\n[00:15.00]Bye'))).toEqual([
+    { start: 12, end: 15, text: 'Hello there' }, { start: 15, end: 20, text: 'Bye' },
+  ]);
+  expect(linesFromPaste('1\n00:00:01,000 --> 00:00:02,000\nhi').map((l) => [l.start, l.text])).toEqual([[1, 'hi']]);
+  expect(linesFromPaste('[Chorus]\nplain')).toEqual(linesFromText('[Chorus]\nplain'));
+});
+
+it('drops no line when only some pasted lines have times', () => {
+  expect(linesFromPaste('[ti:Song]\n[00:12.00]one\ntwo\n[00:15.00]three').map((l) => [l.start, l.text]))
+    .toEqual([[12, 'one'], [null, 'two'], [15, 'three']]);
 });

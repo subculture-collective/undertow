@@ -67,3 +67,30 @@ it('formats LRC times past an hour and clamps negatives', () => {
   expect(lrcTime(-1)).toBe('00:00.00');
   expect(lrcTime(59.999)).toBe('00:59.999');
 });
+
+it('keeps the spaces of LRC lines that also stamp the end of each word', () => {
+  const [cue] = parseLrc('[00:01.00]<00:01.00>Hello<00:01.40> <00:01.50>big<00:01.80> <00:02.00>world<00:02.40>');
+  expect(cue.text).toBe('Hello big world');
+  expect(cue.words).toEqual([{ t: 1, text: 'Hello ' }, { t: 1.5, text: 'big ' }, { t: 2, text: 'world' }]);
+  expect(parseLrc(toLrc([cue]))[0].text).toBe('Hello big world');
+});
+
+it('reads LRC stamps with a decimal comma or hours', () => {
+  expect(parseLrc('[00:12,50]a\n[01:02:03.50]b').map((c) => [c.start, c.text])).toEqual([[12.5, 'a'], [3723.5, 'b']]);
+  // Three plain parts stay minutes, seconds and hundredths.
+  expect(parseLrc('[01:02:34]c')[0].start).toBe(62.34);
+});
+
+it('times words from the repeat they were written for, whatever order the stamps are in', () => {
+  const cues = parseLrc('[00:30.00][00:10.00]<00:10.00>Hey <00:11.00>you');
+  expect(cues.map((c) => c.words?.map((w) => w.t))).toEqual([[10, 11], [30, 31]]);
+});
+
+it('decodes subtitle entities and keeps words apart at line breaks', () => {
+  expect(parseSubtitles('00:01.000 --> 00:02.000\nRock &amp; roll<br>is &lt;here&gt;')[0].text).toBe('Rock & roll is <here>');
+});
+
+it('reads cue settings after a tab and skips cues with a broken time line', () => {
+  const cues = parseSubtitles('00:01.000 --> 00:02.000\tline:90%\nhi\n\n00:03.000 -->\nlost\n\n00:05.000 --> 00:06.000\nyo');
+  expect(cues).toEqual([{ start: 1, end: 2, text: 'hi' }, { start: 5, end: 6, text: 'yo' }]);
+});

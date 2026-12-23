@@ -1,4 +1,4 @@
-import type { LyricCue, LyricWord } from './lyrics';
+import { parseLrc, parseLyrics, type LyricCue, type LyricWord } from './lyrics';
 
 /**
  * Editing rules for the lyric timing editor (src/ui/LyricTimingEditor.tsx).
@@ -24,6 +24,19 @@ export const linesFromCues = (cues: LyricCue[]): TimedLine[] =>
 /** One line per non-empty line of text, untimed. */
 export const linesFromText = (text: string): TimedLine[] =>
   text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((text) => ({ text, start: null, end: null }));
+
+const STAMPED = /^\s*\[\d+:\d+/;
+const LRC_TAG = /^\s*\[(?:ti|ar|al|au|lr|by|offset|length|re|tool|ve|#)\s*:/i;
+
+/** Lines from pasted text. LRC, SRT and WebVTT keep their times; a line without a time stays, untimed. */
+export function linesFromPaste(text: string): TimedLine[] {
+  const cues = parseLyrics('', text);
+  if (!cues.length) return linesFromText(text);
+  const rows = text.split(/\r?\n/).filter((l) => l.trim() && !LRC_TAG.test(l));
+  // All stamped is LRC, none stamped is subtitles.
+  if (rows.every((l) => STAMPED.test(l)) || !rows.some((l) => STAMPED.test(l))) return linesFromCues(cues);
+  return rows.flatMap((l) => STAMPED.test(l) ? parseLrc(l).map(({ start, text, words }) => ({ text, start, end: null, words })) : linesFromText(l));
+}
 
 /**
  * The stamped lines in time order, by index into `lines`, with the time each

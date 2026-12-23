@@ -2,9 +2,11 @@
 export interface LyricWord { t: number; text: string; uncertain?: boolean }
 export interface LyricCue { start: number; end: number; text: string; words?: LyricWord[] }
 
-const LRC_TIME = /\[(\d+):(\d+(?:[.:]\d+)?)\]/g;
-const WORD_TIME = /<(\d+):(\d+(?:\.\d+)?)>/g;
-const toSec = (m: string, s: string) => Number(m) * 60 + Number(s.replace(':', '.'));
+/** `mm:ss`, `mm:ss.xx` (also with `,` or `:`), or `h:mm:ss.xx`. Three parts without a decimal are minutes, seconds and hundredths. */
+const TIME = '(?:(\\d+):(?=\\d+:\\d+[.,]))?(\\d+):(\\d+(?:[.,:]\\d+)?)';
+const LRC_TIME = new RegExp(`\\[${TIME}\\]`, 'g');
+const WORD_TIME = new RegExp(`<${TIME}>`, 'g');
+const toSec = ([, h, m, s]: RegExpMatchArray) => Number(h ?? 0) * 3600 + Number(m) * 60 + Number(s.replace(/[,:]/, '.'));
 
 /** Parses LRC, including enhanced LRC with per-word <mm:ss.xx> stamps. */
 export function parseLrc(src: string): LyricCue[] {
@@ -19,29 +21,40 @@ export function parseLrc(src: string): LyricCue[] {
     const body = raw.replace(LRC_TIME, '').trim();
     // Word times are absolute; a word before the first stamp (t = null) starts with the line.
     let words: { t: number | null; text: string }[] | undefined;
-    if (/<\d+:\d+/.test(body)) {
-      words = [];
-      let t: number | null = null;
-      for (const p of body.split(/(<\d+:\d+(?:\.\d+)?>)/)) {
-        const m = p.match(/^<(\d+):(\d+(?:\.\d+)?)>$/);
-        if (m) t = toSec(m[1], m[2]);
-        else if (p.trim()) words.push({ t, text: p });
-      }
+    const tags = [...body.matchAll(WORD_TIME)];
+    if (tags.length) {
+      const list: { t: number | null; text: string }[] = [];
+      const add = (t: number | null, text: string) => {
+        const last = list[list.length - 1];
+        if (text.trim()) list.push({ t, text });
+        // A space between a word's end stamp and the next word's start belongs to the word before.
+        else if (text && last && !/\s$/.test(last.text)) last.text += text;
+      };
+      add(null, body.slice(0, tags[0].index));
+      tags.forEach((m, i) => add(toSec(m), body.slice(m.index + m[0].length, tags[i + 1]?.index)));
+      words = list;
     }
     const text = body.replace(WORD_TIME, '').replace(/\s+/g, ' ').trim();
-    const first = toSec(times[0][1], times[0][2]);
-    for (const m of times) {
-      const start = toSec(m[1], m[2]);
-      // A line repeated under several timestamps gets its own copy of the word
-      // timings, shifted by how far this repeat is from the first one.
-      const shift = start - first;
+    const starts = times.map(toSec);
+    // A line repeated under several timestamps gets its own copy of the word
+    // timings, shifted by how far this repeat is from the one they were
+    // written for: the timestamp closest to the first word.
+    const sung = words?.find((w) => w.t !== null)?.t ?? starts[0];
+    const written = starts.reduce((a, b) => (Math.abs(b - sung) < Math.abs(a - sung) ? b : a));
+    for (const start of starts) {
+      const shift = start - written;
       cues.push({ start, end: 0, text, words: words?.map((w) => ({ t: w.t === null ? start : w.t + shift, text: w.text })) });
     }
   }
   return finish(cues, offset);
 }
 
-/** Parses SRT or WebVTT subtitles. */
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'", nbsp: ' ', lrm: '\u200e', rlm: '\u200f' };
+/** A subtitle's text without styling: tags, SRT position codes such as `{\an8}`, and HTML entities. */
+const plain = (s: string) => s.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>|\{\\[^}]*\}/g, '')
+  .replace(/&(amp|lt|gt|quot|apos|#39|nbsp|lrm|rlm);/g, (_, e: string) => ENTITIES[e]).trim();
+
+/** Parses SRT or WebVTT subtitles. A cue without two readable times is skipped. */
 export function parseSubtitles(src: string): LyricCue[] {
   const cues: LyricCue[] = [];
   const stamp = (s: string) => {
@@ -54,8 +67,10 @@ export function parseSubtitles(src: string): LyricCue[] {
     const i = lines.findIndex((l) => l.includes('-->'));
     if (i < 0) continue;
     const [a, b] = lines[i].split('-->');
-    const text = lines.slice(i + 1).join(' ').replace(/<[^>]+>/g, '').trim();
-    if (text) cues.push({ start: stamp(a), end: stamp(b.split(' ').filter(Boolean)[0]), text });
+    const text = plain(lines.slice(i + 1).join(' '));
+    // Cue settings can follow the end time.
+    const start = stamp(a), end = stamp(b.trim().split(/\s+/)[0]);
+    if (text && Number.isFinite(start) && Number.isFinite(end)) cues.push({ start, end, text });
   }
   return finish(cues, 0);
 }

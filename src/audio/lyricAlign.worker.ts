@@ -1,6 +1,6 @@
 import ortWasm from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
 import { alignLyrics } from './lyricAlign';
-import { recogniseSong } from './lyricRecognise';
+import { recogniseSong, SAMPLE_RATE } from './lyricRecognise';
 import type { AlignRequest, AlignMessage } from './lyricAlignClient';
 
 /**
@@ -28,7 +28,7 @@ async function webgpu(): Promise<boolean> {
 }
 
 scope.onmessage = async (e) => {
-  const { model, samples, text } = e.data;
+  const { model, samples, text, language } = e.data;
   try {
     const { env, pipeline } = await import('@huggingface/transformers');
     env.allowLocalModels = false;
@@ -57,9 +57,9 @@ scope.onmessage = async (e) => {
       pipe = await pipeline('automatic-speech-recognition', id, { dtype, device, progress_callback });
     }
     post({ type: 'ready', device });
-    const words = await recogniseSong(samples, (audio) => pipe(audio, { return_timestamps: 'word' }) as never,
+    const words = await recogniseSong(samples, (audio) => pipe(audio, { return_timestamps: 'word', language }) as never,
       (done, total) => post({ type: 'recognise', done, total }));
-    post({ type: 'done', result: alignLyrics(text, words) });
+    post({ type: 'done', result: alignLyrics(text, words, samples.length / SAMPLE_RATE) });
   } catch (err) {
     post({ type: 'error', message: String((err as Error)?.message ?? err) });
   }

@@ -183,7 +183,8 @@ Last run on 2026-09-29, macOS 26.5 on Apple M3, 720p30:
    WebAssembly file is served from this site; the model files come from Hugging
    Face and the browser caches them. It uses WebGPU when the browser offers a
    hardware adapter and WebAssembly otherwise. The site sends no COEP header, so
-   WebAssembly runs on one thread.
+   WebAssembly runs on one thread. The panel's "Sung in" language goes to
+   Whisper, because transformers.js does not detect it and assumes English.
 3. `src/audio/lyricRecognise.ts` feeds Whisper overlapping 30-second windows
    and keeps each word from the window where it falls in the middle. When a
    window comes back as one word repeated over and over (Whisper does this

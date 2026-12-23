@@ -207,11 +207,16 @@ function sungChars(cue: LyricCue, t: number): number {
     if (t < w.t) break;
     const next = cue.words[i + 1]?.t ?? cue.end;
     const frac = clamp((t - w.t) / Math.max(0.05, next - w.t));
-    chars += frac * len + (frac >= 1 ? 1 : 0);
+    // The space after a finished word, unless the next stamp is inside the same word.
+    const spaced = /\s$/.test(w.text) || /^\s/.test(cue.words[i + 1]?.text ?? '');
+    chars += frac * len + (frac >= 1 && spaced ? 1 : 0);
     if (frac < 1) break;
   }
   return chars;
 }
+
+/** Opacity of a line shown shortly before it starts. */
+const UPCOMING = 0.6;
 
 export function drawLyrics(d: DrawCtx, b: Box, p: LyricsProps, cues: LyricCue[] | undefined) {
   if (!cues?.length) return placeholder(d, b, 'Lyrics — upload .lrc, .srt or .vtt');
@@ -225,7 +230,9 @@ export function drawLyrics(d: DrawCtx, b: Box, p: LyricsProps, cues: LyricCue[] 
   const cue = cues[i];
   const tx = (s: string) => (p.uppercase ? s.toUpperCase() : s);
 
-  const fadeIn = p.fade > 0 ? clamp((t - cue.start + 0.001) / p.fade) : 1;
+  // A line that was already up dimmed brightens from there instead of blinking out first.
+  const from = p.mode !== 'line' && cueAt(cues, cue.start - 0.001) < 0 ? UPCOMING : 0;
+  const fadeIn = p.fade > 0 ? from + (1 - from) * clamp((t - cue.start + 0.001) / p.fade) : 1;
   const fadeOut = p.fade > 0 ? clamp((cue.end - t) / p.fade) : 1;
   const active = t >= cue.start;
   ctx.textAlign = p.align;
@@ -237,7 +244,7 @@ export function drawLyrics(d: DrawCtx, b: Box, p: LyricsProps, cues: LyricCue[] 
   const top = mainBox.y + mainBox.h / 2 - ((lines.length - 1) * size * 1.2) / 2;
   const x = alignX(b, p.align);
   const base = ctx.globalAlpha;
-  ctx.globalAlpha = base * (active ? Math.min(fadeIn, fadeOut) : 0.6);
+  ctx.globalAlpha = base * (active ? Math.min(fadeIn, fadeOut) : UPCOMING);
 
   if (p.mode === 'karaoke' && active) {
     let remaining = sungChars(cue, t);

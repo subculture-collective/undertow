@@ -48,6 +48,16 @@ describe('lyric alignment', () => {
     expect(times[4]).toBeGreaterThan(3);
   });
 
+  it('fits unheard lines at either end into the song', () => {
+    const text = 'first unheard line\nsecond unheard line\nheard words\nthird unheard line\nlast unheard line';
+    const { cues } = alignLyrics(text, [{ text: 'heard', start: 2, end: 2.3 }, { text: 'words', start: 7, end: 7.4 }], 9);
+    const starts = cues.map((c) => c.start);
+    expect(starts[0]).toBeGreaterThanOrEqual(0);
+    expect(starts[1] - starts[0]).toBeGreaterThan(0.5);
+    expect(starts[4] - starts[3]).toBeGreaterThan(0.5);
+    expect(Math.max(...cues.flatMap((c) => c.words!.map((w) => w.t)))).toBeLessThan(9);
+  });
+
   it('keeps lines that got no time of their own apart', () => {
     const heard = [{ text: 'one', start: 5, end: 5.2 }, { text: 'four', start: 5, end: 5.2 }];
     const { cues } = alignLyrics('one\ntwo\nthree\nfour', heard);

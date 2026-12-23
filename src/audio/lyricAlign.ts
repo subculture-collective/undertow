@@ -28,7 +28,7 @@ export interface AlignResult {
 const ANCHOR = 0.5;
 /** Below this share of matched letters the word is marked uncertain. */
 const SURE = 0.8;
-/** Seconds per letter for words before the first or after the last matched word. */
+/** Seconds per letter for words before the first or after the last matched word, less where the song leaves no room for them. */
 const PER_CHAR = 0.07;
 
 /** Lower case, without accents or anything but letters and digits. */
@@ -102,8 +102,8 @@ export function alignLetters(a: string, b: string, aStart?: Uint8Array, bStart?:
 
 const round = (t: number) => Math.round(Math.max(0, t) * 100) / 100;
 
-/** Times the lyric text from recognised words. Lines without words are skipped. */
-export function alignLyrics(text: string, heard: HeardWord[]): AlignResult {
+/** Times the lyric text from recognised words, within a song of `duration` seconds. Lines without words are skipped. */
+export function alignLyrics(text: string, heard: HeardWord[], duration = Infinity): AlignResult {
   const { lines, tokens } = lyricTokens(text);
   const rec = heard.map((h) => ({ ...h, norm: normalise(h.text) })).filter((h) => h.norm);
   const a = tokens.map((t) => t.norm).join(''), b = rec.map((r) => r.norm).join('');
@@ -143,13 +143,18 @@ export function alignLyrics(text: string, heard: HeardWord[]): AlignResult {
   const size = tokens.map((t) => Math.max(1, t.norm.length));
   const anchors = times.flatMap((t, i) => (t === null ? [] : [i]));
   const filled = times.slice();
+  /** Seconds per letter for words [from, to) that have `room` seconds. */
+  const pace = (from: number, to: number, room: number) =>
+    Math.min(PER_CHAR, Math.max(0, room) / Math.max(1, size.slice(from, to).reduce((n, s) => n + s, 0)));
   if (!anchors.length) {
+    const per = pace(0, tokens.length, duration);
     let t = 0;
-    tokens.forEach((_, i) => { filled[i] = t; t += size[i] * PER_CHAR; });
+    tokens.forEach((_, i) => { filled[i] = t; t += size[i] * per; });
   } else {
     const first = anchors[0], last = anchors[anchors.length - 1];
-    for (let i = first - 1; i >= 0; i--) filled[i] = filled[i + 1]! - size[i] * PER_CHAR;
-    for (let i = last + 1; i < tokens.length; i++) filled[i] = filled[i - 1]! + size[i - 1] * PER_CHAR;
+    const before = pace(0, first, times[first]!), after = pace(last, tokens.length, duration - times[last]!);
+    for (let i = first - 1; i >= 0; i--) filled[i] = filled[i + 1]! - size[i] * before;
+    for (let i = last + 1; i < tokens.length; i++) filled[i] = filled[i - 1]! + size[i - 1] * after;
     for (let k = 0; k + 1 < anchors.length; k++) {
       const i0 = anchors[k], i1 = anchors[k + 1], t0 = times[i0]!, t1 = Math.max(t0, times[i1]!);
       let total = 0;

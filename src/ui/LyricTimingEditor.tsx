@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import type { AudioTrack } from '../audio/analysis';
 import type { AlignResult } from '../audio/lyricAlign';
-import { linesFromCues, linesFromText, MIN_LINE, moveLine, setEnd, setStart, spans, stampLine, toCues, type TimedLine } from '../audio/lyricTiming';
+import { linesFromCues, linesFromPaste, linesFromText, MIN_LINE, moveLine, setEnd, setStart, spans, stampLine, toCues, type TimedLine } from '../audio/lyricTiming';
 import { cueAt, toLrc, type LyricCue, type LyricWord } from '../audio/lyrics';
 import type { RuntimeAsset } from '../assets';
 import { refreshMissing } from '../cloud/documents';
@@ -175,13 +175,14 @@ function LyricTimingEditor({ request }: { request: Request }) {
     commit(out);
   };
   const usePasted = () => {
-    const next = linesFromText(paste ?? '');
+    const next = linesFromPaste(paste ?? '');
     if (!next.length) return;
-    commit(next, 0);
+    const first = next.findIndex((l) => l.start === null), timed = first < 0;
+    commit(next, timed ? next.length : first);
     setPaste(null);
     setSelected(0);
-    setMode('tap');
-    if (request.align) setAligning(true);
+    setMode(timed ? 'adjust' : 'tap');
+    if (request.align && !timed) setAligning(true);
   };
   /** Takes the aligned lines for review. Times are song times; the layer's sync offset is taken off. */
   const aligned = (r: AlignResult) => {
@@ -213,13 +214,24 @@ function LyricTimingEditor({ request }: { request: Request }) {
 
   // ---- closing ----
   const finish = (id: string | null) => { useEditor.setState({ request: null }); request.resolve(id); };
+  const unsaved = history.length > 0 || !!paste?.trim();
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
   const cancel = async () => {
-    if (history.length && !(await confirmAsk({
+    if (unsaved && !(await confirmAsk({
       title: 'Discard timing changes?', body: 'Nothing has been saved. The lyrics layer keeps its current file.', action: 'Discard', danger: true,
     }))) return;
     finish(null);
   };
   const save = async () => {
+    if (untimed && !(await confirmAsk({
+      title: `Save without ${untimed} untimed line${untimed === 1 ? '' : 's'}?`,
+      body: 'A lyrics file can only hold lines that have a time. Cancel to go back and stamp the rest in Tap.', action: 'Save',
+    }))) return;
     setSaving(true);
     try {
       const file = new File([toLrc(cues)], savedName(request.name), { type: 'text/plain' });
@@ -243,15 +255,17 @@ function LyricTimingEditor({ request }: { request: Request }) {
   };
 
   // Space stamps in tap mode and plays or pauses in adjust mode; Ctrl/⌘Z undoes. Text fields keep their keys.
+  // Everything behind the editor is inert, so a key from outside it comes from the page after focus was lost, for
+  // example by clicking an empty spot. Only a question asked on top of the editor keeps its keys.
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     const el = e.target as HTMLElement;
-    if (!el.closest('.lyric-editor') || el.closest('textarea, input:not([type=range])')) return;
+    if (document.querySelector('dialog[open] .ask') || el.closest('textarea, input:not([type=range])')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.type === 'keydown') undo(); }
-    else if (e.key === ' ') {
+    else if (e.key === ' ' && paste === null && !aligning) {
       // Also on keyup, where a focused button would otherwise take Space as a click.
       e.preventDefault();
-      if (e.type !== 'keydown' || e.repeat || paste !== null || aligning) return;
+      if (e.type !== 'keydown' || e.repeat) return;
       if (mode === 'tap') stamp(); else usePlayer.getState().toggle();
     }
   };
@@ -294,14 +308,15 @@ function LyricTimingEditor({ request }: { request: Request }) {
           <label className="field">Lyrics, one line per cue
             <textarea rows={8} value={paste} autoFocus onChange={(e) => setPaste(e.target.value)} />
           </label>
+          <p className="hint">Lines copied from an LRC, SRT or VTT file keep their times.</p>
           {lines.length > 0 && <p className="hint">These replace the current {lines.length} lines and their times. Undo brings them back.</p>}
           <div className="buttons">
-            <button type="button" onClick={usePasted} disabled={!linesFromText(paste).length}>Use these lines</button>
+            <button type="button" onClick={usePasted} disabled={!linesFromPaste(paste).length}>Use these lines</button>
             {lines.length > 0 && <button type="button" onClick={() => setPaste(null)}>Keep current lines</button>}
           </div>
         </div>
       ) : aligning ? (
-        <LyricAlignPanel assetId={audioId ?? undefined} track={track} text={lines.map((l) => l.text).join('\n')} lineCount={lines.length}
+        <LyricAlignPanel key={audioId} assetId={audioId ?? undefined} track={track} text={lines.map((l) => l.text).join('\n')} lineCount={lines.length}
           onDone={aligned} onClose={() => setAligning(false)} />
       ) : mode === 'tap' ? (
         <TapPanel lines={lines} cursor={cursor} playingLine={playingLine} hasSong={!!track} onPick={pickLine} onStamp={stamp} />
@@ -337,7 +352,7 @@ function LyricTimingEditor({ request }: { request: Request }) {
         <button type="button" onClick={download} disabled={!cues.length}><Icon name="download" size={14} /> Download .lrc</button>
         <span className="grow" />
         <button type="button" onClick={() => void cancel()}>Cancel</button>
-        <button type="button" className="primary" onClick={() => void save()} disabled={!cues.length || saving}>Save as new LRC</button>
+        <button type="button" className="primary" onClick={() => void save()} disabled={!cues.length || saving || !!paste?.trim()}>Save as new LRC</button>
       </div>
     </Modal>
   );
@@ -399,7 +414,8 @@ function TimeField({ label, value, onCommit }: { label: string; value: number; o
 }
 
 type DragKind = 'move' | 'start' | 'end';
-interface Drag { r: { i: number; orig: TimedLine; end: number }; kind: DragKind | 'seek'; x: number; moved: boolean }
+/** `from` is the line as it was when it began to move; null until then. */
+interface Drag { i: number; from: { i: number; orig: TimedLine; end: number } | null; kind: DragKind | 'seek'; x: number }
 
 /**
  * The adjust-mode timeline: the song's waveform with each stamped line as a
@@ -408,7 +424,7 @@ interface Drag { r: { i: number; orig: TimedLine; end: number }; kind: DragKind 
  */
 function Timeline({ track, regions, selected, offset, time, playing, onSelect, onBegin, onDrag, lineOf, onSeek, onPlay, onNudge }: {
   track: AudioTrack | undefined; regions: Region[]; selected: number; offset: number; time: number; playing: boolean;
-  onSelect: (i: number) => void; onBegin: () => void; onDrag: (r: Drag['r'], kind: DragKind, dt: number) => void;
+  onSelect: (i: number) => void; onBegin: () => void; onDrag: (r: NonNullable<Drag['from']>, kind: DragKind, dt: number) => void;
   lineOf: (i: number) => TimedLine; onSeek: (t: number) => void; onPlay: (i: number) => void; onNudge: (d: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -550,10 +566,12 @@ function Timeline({ track, regions, selected, offset, time, playing, onSelect, o
     e.currentTarget.setPointerCapture(e.pointerId);
     const h = hit(e);
     if (h) {
+      // A time still being typed belongs to the line selected until now.
+      if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
       onSelect(h.r.i);
-      drag.current = { r: { i: h.r.i, orig: lineOf(h.r.i), end: h.r.end }, kind: h.kind, x: e.clientX, moved: false };
+      drag.current = { i: h.r.i, from: null, kind: h.kind, x: e.clientX };
     } else {
-      drag.current = { r: { i: -1, orig: { text: '', start: null, end: null }, end: 0 }, kind: 'seek', x: e.clientX, moved: false };
+      drag.current = { i: -1, from: null, kind: 'seek', x: e.clientX };
       onSeek(songTimeAt(e.clientX));
     }
   };
@@ -566,15 +584,18 @@ function Timeline({ track, regions, selected, offset, time, playing, onSelect, o
     }
     if (d.kind === 'seek') { onSeek(songTimeAt(e.clientX)); return; }
     const dx = e.clientX - d.x;
-    if (!d.moved && Math.abs(dx) < 3) return;
-    if (!d.moved) onBegin();
-    d.moved = true;
-    onDrag(d.r, d.kind, (dx / e.currentTarget.getBoundingClientRect().width) * view.span);
+    if (!d.from) {
+      const r = regions.find((x) => x.i === d.i);
+      if (Math.abs(dx) < 3 || !r) return;
+      onBegin();
+      d.from = { i: d.i, orig: lineOf(d.i), end: r.end };
+    }
+    onDrag(d.from, d.kind, (dx / e.currentTarget.getBoundingClientRect().width) * view.span);
   };
   const onPointerUp = () => {
     const d = drag.current;
     drag.current = null;
-    if (d && d.kind !== 'seek' && !d.moved) onPlay(d.r.i);
+    if (d && d.kind !== 'seek' && !d.from) onPlay(d.i);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

@@ -16,7 +16,12 @@ export const ALIGN_MODELS: { id: AlignModel; label: string; mb: number }[] = [
 ];
 export const DEFAULT_ALIGN_MODEL: AlignModel = 'base';
 
-export interface AlignRequest { model: AlignModel; samples: Float32Array; text: string }
+/** The languages Whisper knows, as the codes it takes. transformers.js does not detect the language and assumes English. */
+export const ALIGN_LANGUAGES = ('en zh de es ru ko fr ja pt tr pl ca nl ar sv it id hi fi vi he uk el ms cs ro da hu ta no th ur hr bg lt la mi ml cy sk te fa lv bn sr az '
+  + 'sl kn et mk br eu is hy ne mn bs kk sq sw gl mr pa si km sn yo so af oc ka be tg sd gu am yi lo uz fo ht ps tk nn mt sa lb my bo tl mg as tt haw ln ha ba jw su').split(' ');
+export const DEFAULT_ALIGN_LANGUAGE = 'en';
+
+export interface AlignRequest { model: AlignModel; samples: Float32Array; text: string; language: string }
 export type AlignMessage =
   | { type: 'download'; loaded: number; total: number }
   | { type: 'ready'; device: 'webgpu' | 'wasm' }
@@ -59,7 +64,7 @@ export async function toMono16k(buffer: AudioBuffer): Promise<Float32Array> {
 }
 
 /** Recognises the song and times `text` from it. Rejects with an AbortError when `signal` aborts. */
-export async function alignToSong(buffer: AudioBuffer, text: string, model: AlignModel, onProgress: (p: AlignProgress) => void, signal: AbortSignal): Promise<AlignResult> {
+export async function alignToSong(buffer: AudioBuffer, text: string, model: AlignModel, language: string, onProgress: (p: AlignProgress) => void, signal: AbortSignal): Promise<AlignResult> {
   onProgress({ stage: 'prepare' });
   const samples = await toMono16k(buffer);
   if (signal.aborted) throw new DOMException('Aligning was cancelled', 'AbortError');
@@ -78,7 +83,7 @@ export async function alignToSong(buffer: AudioBuffer, text: string, model: Alig
       else { end(); reject(new Error(m.message)); }
     };
     worker.onerror = (e) => { end(); reject(new Error(e.message || 'The speech model stopped unexpectedly.')); };
-    worker.postMessage({ model, samples, text } satisfies AlignRequest, [samples.buffer]);
+    worker.postMessage({ model, samples, text, language } satisfies AlignRequest, [samples.buffer]);
   });
 }
 

@@ -28,7 +28,13 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     set({ playing: false, time: 0, duration: 0 });
   },
   toggle: () => {
-    if (!audioEl.src) { set({ playing: !get().playing }); idleStart = performance.now() - get().time * 1000; return; }
+    if (!audioEl.src) {
+      // Pausing keeps the clock where it is, and playing goes on from there.
+      const time = currentTime();
+      idleStart = performance.now() - time * 1000;
+      set({ playing: !get().playing, time });
+      return;
+    }
     if (audioEl.paused) void audioEl.play(); else audioEl.pause();
   },
   seek: (t) => {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AudioTrack } from '../audio/analysis';
 import type { AlignResult } from '../audio/lyricAlign';
 import {
-  ALIGN_MODELS, alignErrorMessage, alignToSong, alignUnsupported, DEFAULT_ALIGN_MODEL, isModelCached,
+  ALIGN_LANGUAGES, ALIGN_MODELS, alignErrorMessage, alignToSong, alignUnsupported, DEFAULT_ALIGN_LANGUAGE, DEFAULT_ALIGN_MODEL, isModelCached,
   type AlignModel, type AlignProgress,
 } from '../audio/lyricAlignClient';
 import { cancelStems, isModelCached as isStemModelCached, separateStems, stemSupportProblem, useStemState } from '../audio/stemSeparation';
@@ -25,6 +25,18 @@ function savedModel(): AlignModel {
   return DEFAULT_ALIGN_MODEL;
 }
 const saveModel = (m: AlignModel) => { try { localStorage.setItem(MODEL_KEY, m); } catch { /* storage unavailable */ } };
+
+const LANGUAGE_KEY = 'undertow.alignLanguage';
+function savedLanguage(): string {
+  try {
+    const l = localStorage.getItem(LANGUAGE_KEY);
+    if (l && ALIGN_LANGUAGES.includes(l)) return l;
+  } catch { /* storage unavailable */ }
+  return DEFAULT_ALIGN_LANGUAGE;
+}
+const saveLanguage = (l: string) => { try { localStorage.setItem(LANGUAGE_KEY, l); } catch { /* storage unavailable */ } };
+const languageName = new Intl.DisplayNames(['en'], { type: 'language' });
+const LANGUAGES = ALIGN_LANGUAGES.map((l) => [l, languageName.of(l) ?? l] as const).sort((a, b) => a[1].localeCompare(b[1], 'en'));
 
 type Listen = 'vocals' | 'mix';
 type Progress = AlignProgress | { stage: 'separate'; progress: number };
@@ -63,6 +75,7 @@ export function LyricAlignPanel({ assetId, track, text, lineCount, onDone, onClo
   onDone: (result: AlignResult) => void; onClose: () => void;
 }) {
   const [model, setModel] = useState<AlignModel>(savedModel);
+  const [language, setLanguage] = useState(savedLanguage);
   const [cached, setCached] = useState<Partial<Record<AlignModel, boolean>>>({});
   const [progress, setProgress] = useState<Progress | null>(null);
   const stemsProblem = stemSupportProblem();
@@ -90,16 +103,16 @@ export function LyricAlignPanel({ assetId, track, text, lineCount, onDone, onClo
     setProgress({ stage: 'prepare' });
     try {
       const source = listen === 'vocals' ? await vocalsOf(assetId, setProgress, ctrl.signal) : track;
-      const result = await alignToSong(source.buffer, text, model, setProgress, ctrl.signal);
+      const result = await alignToSong(source.buffer, text, model, language, setProgress, ctrl.signal);
       if (!ctrl.signal.aborted) onDone(result);
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') setError(alignErrorMessage(err));
     } finally {
-      if (abort.current === ctrl) abort.current = null;
-      setProgress(null);
+      // A run started after this one was cancelled owns the progress now.
+      if (abort.current === ctrl) { abort.current = null; setProgress(null); }
     }
   };
-  const cancel = () => { abort.current?.abort(); setProgress(null); };
+  const cancel = () => { abort.current?.abort(); abort.current = null; setProgress(null); };
 
   // transformers.js learns file sizes as each download starts, so its total grows; the listed size is steadier.
   const total = progress?.stage === 'download' ? Math.max(progress.total, info.mb * 1e6) : 1;
@@ -118,7 +131,7 @@ export function LyricAlignPanel({ assetId, track, text, lineCount, onDone, onClo
       <p>
         Listens to the song with a speech-recognition model (OpenAI Whisper) and times your {lineCount} line{lineCount === 1 ? '' : 's'} and
         their words. Your text stays exactly as written; only times are added. Words it could not hear clearly are underlined, so check
-        the result before saving. Fast rap, heavy vocal effects and lyrics not in English time less well.
+        the result before saving. Fast rap and heavy vocal effects time less well, and so do most languages other than English.
       </p>
       {unsupported ? <p className="warn">{unsupported}</p> : !track ? <p className="warn">Add your song first; alignment listens to it.</p> : (
         <>
@@ -132,6 +145,7 @@ export function LyricAlignPanel({ assetId, track, text, lineCount, onDone, onClo
               worse than the whole song, so try it when a result is poor.
             </p>}
           </>}
+          <Select label="Sung in" value={language} onChange={(l) => { setLanguage(l); saveLanguage(l); }} options={LANGUAGES} />
           <Select label="Model" value={model} onChange={(m) => { setModel(m); saveModel(m); }} options={ALIGN_MODELS.map((m) => [m.id, `${m.label} (${m.id}, ${cached[m.id] ? 'downloaded' : `${m.mb} MB`})`] as const)} />
           <p className="hint">
             {cached[model]
