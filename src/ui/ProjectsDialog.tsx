@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAccount } from '../cloud/account';
 import { Modal } from './Modal';
 import { confirmAsk, promptAsk } from './ask';
 import {
   deleteDoc, duplicateDoc, listCloud, listLocal, moveToAccount, openDoc, renameDoc, useDoc, type LibraryItem, type Source,
 } from '../cloud/documents';
+import { useStore } from '../store';
 
 const when = (iso: string) => {
   const d = new Date(iso), mins = (Date.now() - d.getTime()) / 60_000;
@@ -20,18 +21,23 @@ export function ProjectsDialog({ onClose, onNew, onSignIn }: { onClose: () => vo
   // No account API (the standalone editor): only this browser's projects exist.
   const cloudOffered = useAccount((s) => !s.offline);
   const current = useDoc((s) => s.ref);
+  // The list has the open project's name as last saved; a rename shows before that.
+  const openName = useStore((s) => s.project.name.trim() || 'Untitled');
   const [tab, setTab] = useState<Source>(signedIn && cloudOffered ? 'cloud' : 'local');
   const [items, setItems] = useState<LibraryItem[] | null>(null);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
 
+  const request = useRef(0);
   const load = useCallback(async () => {
+    const mine = ++request.current;
     setError('');
     try {
-      setItems(await (tab === 'cloud' ? listCloud() : listLocal()));
+      const list = await (tab === 'cloud' ? listCloud() : listLocal());
+      // A slow answer for the other tab must not replace this one's list.
+      if (mine === request.current) setItems(list);
     } catch (e) {
-      setItems([]);
-      setError((e as Error).message);
+      if (mine === request.current) setError((e as Error).message);
     }
   }, [tab]);
   useEffect(() => { setItems(null); if (tab === 'local' || signedIn) void load(); }, [tab, signedIn, load]);
@@ -41,7 +47,7 @@ export function ProjectsDialog({ onClose, onNew, onSignIn }: { onClose: () => vo
     try { await fn(); if (reload) await load(); } catch (e) { setError((e as Error).message); } finally { setBusyId(''); }
   };
 
-  const open = (item: LibraryItem) => act(item, async () => { await openDoc(item.source, item.id); onClose(); }, false);
+  const open = (item: LibraryItem) => act(item, async () => { if (await openDoc(item.source, item.id)) onClose(); }, false);
 
   return (
     <Modal className="projects" labelledBy="projects-title" onClose={onClose}>
@@ -63,7 +69,7 @@ export function ProjectsDialog({ onClose, onNew, onSignIn }: { onClose: () => vo
           <button className="primary" onClick={() => { onClose(); onSignIn(); }}>Sign in</button>
         </div>
       ) : items === null ? (
-        <p className="hint">Loading…</p>
+        !error && <p className="hint">Loading…</p>
       ) : items.length === 0 ? (
         <div className="empty-state">
           <p>{tab === 'cloud' ? 'No projects in your account yet.' : 'No projects saved in this browser.'}</p>
@@ -73,19 +79,20 @@ export function ProjectsDialog({ onClose, onNew, onSignIn }: { onClose: () => vo
         <ul className="project-grid">
           {items.map((item) => {
             const isOpen = current?.source === item.source && current.id === item.id;
+            const name = isOpen ? openName : item.name;
             return (
               <li key={item.id} className={isOpen ? 'open' : ''} aria-busy={busyId === item.id}>
-                <button className="project-thumb" onClick={() => open(item)} title={`Open ${item.name}`}>
+                <button className="project-thumb" onClick={() => open(item)} title={`Open ${name}`}>
                   {item.thumbnail ? <img src={item.thumbnail} alt="" loading="lazy" /> : <span className="hint">No preview</span>}
                 </button>
                 <div className="project-meta">
-                  <strong title={item.name}>{item.name}</strong>
+                  <strong title={name}>{name}</strong>
                   <span className="hint">{isOpen ? 'Open now' : when(item.updatedAt)}</span>
                 </div>
                 <div className="project-actions">
                   <button className="sm" onClick={async () => {
-                    const name = await promptAsk({ title: 'Rename project', label: 'Project name', value: item.name, action: 'Rename' });
-                    if (name && name !== item.name) void act(item, () => renameDoc(item, name));
+                    const next = await promptAsk({ title: 'Rename project', label: 'Project name', value: name, action: 'Rename' });
+                    if (next && next !== name) void act(item, () => renameDoc(item, next));
                   }}>Rename</button>
                   <button className="sm" onClick={() => act(item, () => duplicateDoc(item))}>Duplicate</button>
                   {item.source === 'local' && signedIn && (
@@ -93,7 +100,7 @@ export function ProjectsDialog({ onClose, onNew, onSignIn }: { onClose: () => vo
                   )}
                   <button className="sm danger" onClick={async () => {
                     const body = `This can’t be undone.${isOpen ? ' It stays open in the editor, unsaved.' : ''}`;
-                    if (await confirmAsk({ title: `Delete “${item.name}”?`, body, action: 'Delete project', danger: true })) void act(item, () => deleteDoc(item));
+                    if (await confirmAsk({ title: `Delete “${name}”?`, body, action: 'Delete project', danger: true })) void act(item, () => deleteDoc(item));
                   }}>Delete</button>
                 </div>
               </li>

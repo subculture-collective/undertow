@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { useAccount } from '../cloud/account';
-import { refreshMissing, resolveConflict, retrySave, useDoc } from '../cloud/documents';
-import { KIND_LABEL, remapAsset, type MediaRef } from '../cloud/media';
+import { resolveConflict, retrySave, useDoc } from '../cloud/documents';
+import { KIND_LABEL, referencedIds, remapAsset, type MediaRef } from '../cloud/media';
 import { useStore } from '../store';
 
 /** A short save indicator next to the project name. */
@@ -24,10 +24,16 @@ export function SaveStatus() {
 
 /** Notices above the stage: conflicts, files missing on this device, offline and signed-out saving. */
 export function DocBar({ onSignIn }: { onSignIn: () => void }) {
-  const { status, message, missing } = useDoc();
+  const { status, message, missing, keptCopy } = useDoc();
   const signedIn = useAccount((s) => s.status === 'signed-in');
   return (
     <>
+      {keptCopy && (
+        <div className="doc-bar warn" role="status">
+          <span>The project you just left had changes that didn’t save. They are kept as “{keptCopy}” in Projects, under On this device.</span>
+          <button className="sm" onClick={() => useDoc.setState({ keptCopy: '' })}>OK</button>
+        </div>
+      )}
       {status === 'conflict' && (
         <div className="doc-bar bad" role="alert">
           <span>{message}</span>
@@ -81,8 +87,8 @@ function MissingFiles({ missing }: { missing: MediaRef[] }) {
         if (!file || !m) return;
         const [asset] = await useStore.getState().importFiles([file]);
         if (!asset) return;
-        useStore.getState().change((p) => remapAsset(p, m.id, asset.meta.id));
-        refreshMissing();
+        // A file with the same name has been relinked already.
+        useStore.getState().change((p) => (referencedIds(p).has(m.id) ? remapAsset(p, m.id, asset.meta.id) : p));
       }} />
     </div>
   );

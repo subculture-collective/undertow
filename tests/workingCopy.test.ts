@@ -45,3 +45,11 @@ it('drops an unreadable layout together with its reference', () => {
   local.setItem('undertow:working-copy', JSON.stringify({ project: { name: 'x' }, ref: { source: 'cloud', id: 'X', revision: 1 } }));
   expect(wc.readWorkingCopy()).toBeNull();
 });
+
+it('keeps the unsaved mark and the file list, and reads copies from before they existed', () => {
+  const media = [{ id: 'art', kind: 'image' as const, name: 'cover.png' }];
+  wc.writeWorkingCopy({ project: starterProject(), ref: null, unsaved: true, media });
+  expect(wc.readWorkingCopy()).toMatchObject({ unsaved: true, media });
+  wc.writeWorkingCopy({ project: { ...starterProject(), name: 'Old' }, ref: { source: 'cloud', id: 'X', revision: 2 } });
+  expect(wc.readWorkingCopy()).toMatchObject({ project: { name: 'Old' }, ref: { id: 'X', revision: 2 }, unsaved: false, media: [] });
+});

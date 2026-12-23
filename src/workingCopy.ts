@@ -9,12 +9,20 @@
  * tab. localStorage holds the most recent copy from any tab, so a new tab or the
  * next session reopens where you left off.
  */
+import type { MediaRef } from './cloud/media';
 import { toProject } from './projectShape';
 import type { Project } from './types';
 
 export type Source = 'local' | 'cloud';
 export interface DocRef { source: Source; id: string; revision?: number }
-export interface WorkingCopy { project: Project; ref: DocRef | null }
+export interface WorkingCopy {
+  project: Project;
+  ref: DocRef | null;
+  /** Has edits its library copy lacks, so they are saved after a reload. Absent in copies from before this was recorded. */
+  unsaved?: boolean;
+  /** The files the project uses, so ones missing on this device keep their names across a reload. */
+  media?: MediaRef[];
+}
 
 const KEY = 'undertow:working-copy';
 // Before the combined record, the layout and the document reference were stored separately.
@@ -35,10 +43,12 @@ const isRef = (r: unknown): r is DocRef => typeof r === 'object' && r !== null
 function parse(raw: string | null): WorkingCopy | null {
   if (!raw) return null;
   try {
-    const rec = JSON.parse(raw) as { project?: unknown; ref?: unknown };
+    const rec = JSON.parse(raw) as { project?: unknown; ref?: unknown; unsaved?: unknown; media?: unknown };
     const project = toProject(rec.project);
     // A layout that can't be read is dropped together with its reference.
-    return project ? { project, ref: isRef(rec.ref) ? rec.ref : null } : null;
+    return project ? {
+      project, ref: isRef(rec.ref) ? rec.ref : null, unsaved: rec.unsaved === true, media: Array.isArray(rec.media) ? rec.media as MediaRef[] : [],
+    } : null;
   } catch { return null; }
 }
 

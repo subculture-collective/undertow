@@ -77,7 +77,7 @@ function ProfileTab() {
       <div className="buttons">
         <button className="primary" disabled={name.trim() === me.name || !name.trim()}
           onClick={() => run(async () => { await unwrap(api.PATCH('/v1/me', { body: { name: name.trim() } })); await refresh(); }, 'Saved.')}>Save</button>
-        <button onClick={() => void signOut()}>Sign out</button>
+        <button onClick={() => run(signOut)}>Sign out</button>
       </div>
     </section>
   );
@@ -222,7 +222,7 @@ function ConnectionsTab() {
   const hasYouTube = !!google?.scopes?.some((s) => s.includes('youtube'));
   const link = (provider: 'google' | 'discord', scopes?: string[]) =>
     run(async () => {
-      const { error } = await authClient.linkSocial({ provider, scopes, callbackURL: '/?account=connections' });
+      const { error } = await authClient.linkSocial({ provider, scopes, callbackURL: '/?account=connections', errorCallbackURL: '/?auth-error=1' });
       if (error) throw new Error(error.message);
     });
   const unlink = (a: LinkedAccount) => run(async () => {

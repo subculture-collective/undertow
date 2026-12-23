@@ -6,7 +6,8 @@ import { AssetIcon, Icon, LayerIcon } from './icons';
 
 const ADDABLE: LayerType[] = ['milkdrop', 'image', 'spectrum', 'waveform', 'vu', 'text', 'lyrics', 'socials', 'solid', 'video', 'particles'];
 
-export function LayerPanel() {
+/** `onPick` also runs for the layer already selected, which phones use to reopen its settings. */
+export function LayerPanel({ onPick }: { onPick: () => void }) {
   const layers = useStore((s) => s.project.layers);
   const selectedId = useStore((s) => s.selectedId);
   const assets = useStore((s) => s.assets);
@@ -35,7 +36,7 @@ export function LayerPanel() {
               onClick={() => updateLayer(l.id, { visible: !l.visible })}>
               <Icon name={l.visible ? 'eye' : 'eye-off'} />
             </button>
-            <button className="layer-pick" aria-current={l.id === selectedId} onClick={() => select(l.id)}>
+            <button className="layer-pick" aria-current={l.id === selectedId} onClick={() => { select(l.id); onPick(); }}>
               <span className="ico"><LayerIcon type={l.type} /></span>
               <span className="name" title={l.name}>{l.name}</span>
             </button>

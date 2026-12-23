@@ -1,5 +1,6 @@
 import { useAccount } from '../cloud/account';
 import type { AccountTab } from './AccountDialog';
+import { noticeAsk } from './ask';
 import { Menu } from './Menu';
 
 /** "Sign in" when signed out; an account menu with the user's initial when signed in. */
@@ -22,7 +23,7 @@ export function AccountButton({ onSignIn, onAccount, onProjects, onRenders }: {
       <button onClick={() => onAccount('connections')}>Connected accounts…</button>
       <button onClick={() => onAccount('keys')}>API keys…</button>
       <button onClick={() => onAccount('profile')}>Account settings…</button>
-      <button onClick={() => void signOut()}>Sign out</button>
+      <button onClick={() => void signOut().catch((e: Error) => noticeAsk({ title: 'You weren’t signed out', body: e.message }))}>Sign out</button>
     </Menu>
   );
 }

@@ -22,7 +22,8 @@ import { RendersDialog } from './ui/RendersDialog';
 import { useRenders } from './cloud/renders';
 import { useAccount } from './cloud/account';
 import { applyDefaults } from './cloud/defaults';
-import { newDoc, refreshMissing } from './cloud/documents';
+import { newDoc, openedCount, storedFilesLoaded } from './cloud/documents';
+import { referencedIds } from './cloud/media';
 import { BrandLogo, PatreonButton, SocialLinks } from './ui/Brand';
 import { BRAND, visibleLink } from './brand';
 import { audioEl, currentTime, fmtTime, usePlayer } from './ui/player';
@@ -143,11 +144,16 @@ export default function App() {
 
   useTempoDetection();
   useStemLoader();
-  useEffect(() => { loadStoredAssets().then((list) => { registerAssets(list); refreshMissing(); }); }, [registerAssets]);
+  useEffect(() => {
+    void loadStoredAssets().catch((e) => { console.warn('could not load stored files', e); return []; })
+      .then((list) => { registerAssets(list); storedFilesLoaded(); });
+  }, [registerAssets]);
 
   // Account state, and the links that bring people back from email and OAuth.
   useEffect(() => {
     void useAccount.getState().refresh();
+    const online = () => { if (useAccount.getState().offline) void useAccount.getState().refresh(); };
+    window.addEventListener('online', online);
     const q = new URLSearchParams(location.search);
     const token = q.get('token'), error = q.get('error');
     if (token) setDialog({ kind: 'auth', mode: 'reset', token });
@@ -157,6 +163,7 @@ export default function App() {
     else if (q.get('account') === 'billing') setDialog({ kind: 'account', tab: 'billing' });
     // Remove consumed account parameters and obsolete theme links.
     if (q.size) history.replaceState(null, '', '/');
+    return () => window.removeEventListener('online', online);
   }, []);
   // Cloud renders: resume following active ones after sign-in, and say when one finishes.
   useEffect(() => {
@@ -174,10 +181,13 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      // Typing belongs to the field, and an open dialog owns every key.
-      if (el.closest('input, textarea, select, [role="listbox"]') || document.querySelector('dialog[open]')) return;
-      const s = useStore.getState();
       const mod = e.metaKey || e.ctrlKey;
+      // Typing belongs to the field, and an open dialog owns every key. Fields without text have nothing of their
+      // own to undo, so undo right after moving a slider undoes the slider.
+      const field = el.closest('input, textarea, select, [role="listbox"]');
+      const undoing = mod && e.key.toLowerCase() === 'z' && !!field?.matches('[type="range"], [type="checkbox"], [type="color"], select, [role="listbox"]');
+      if ((field && !undoing) || document.querySelector('dialog[open]')) return;
+      const s = useStore.getState();
       if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if (mod && e.key.toLowerCase() === 'd' && s.selectedId) { e.preventDefault(); s.duplicateLayer(s.selectedId); }
       else if (e.key === 'Escape') s.select(null);
@@ -200,7 +210,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo]);
 
-  const onFiles = async (files: File[]) => { placeAssets(await importFiles(files)); refreshMissing(); };
+  const onFiles = async (files: File[]) => {
+    const project = openedCount();
+    const added = await importFiles(files);
+    // Decoding a song takes a while. If another project is open by now, the files stay in the library.
+    if (project !== openedCount()) return;
+    // Files that replaced missing ones are in use already.
+    const used = referencedIds(useStore.getState().project);
+    placeAssets(added.filter((a) => !used.has(a.meta.id)));
+  };
 
   const saveProject = () => {
     const a = document.createElement('a');
@@ -213,7 +231,8 @@ export default function App() {
     <div
       className={`app ${dragOver ? 'drag-over' : ''}`} data-panel={panel}
       onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
+      // Moving between elements also fires this; only leaving the window has nowhere inside to go to.
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false); }}
       onDrop={(e) => { e.preventDefault(); setDragOver(false); void onFiles([...e.dataTransfer.files]); }}
     >
       <header>
@@ -279,7 +298,7 @@ export default function App() {
         <button role="tab" aria-selected={panel === 'layers'} className={panel === 'layers' ? 'active' : ''} onClick={() => setPanel('layers')}>Layers</button>
         <button role="tab" aria-selected={panel === 'inspector'} className={panel === 'inspector' ? 'active' : ''} onClick={() => setPanel('inspector')}>Edit</button>
       </div>
-      <LayerPanel />
+      <LayerPanel onPick={() => setPanel('inspector')} />
       <main>
         <DocBar onSignIn={() => setDialog({ kind: 'auth', mode: 'sign-in' })} />
         <Stage />

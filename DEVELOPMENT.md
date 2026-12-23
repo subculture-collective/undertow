@@ -64,7 +64,8 @@ the Undertow API (`server/`), which is also usable by other apps with API keys.
   accounts (YouTube channel and Discord name can fill your socials), defaults for
   new projects (artist name, website, socials, palette, font), and a project
   library that saves to your account or to this browser. Autosave detects edits
-  from another tab or device instead of overwriting them.
+  from another tab or device instead of overwriting them. If you open another
+  project while edits haven't saved, they are kept as a project on this device.
 - **Cloud rendering** (the `creator` plan; live billing is off): export on the server instead of the browser,
   using the same rendering code. See [docs/rendering.md](docs/rendering.md).
 
