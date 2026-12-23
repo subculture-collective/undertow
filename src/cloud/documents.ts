@@ -496,12 +496,16 @@ export async function moveToAccount(id: string) {
   if (rec.thumbnail) {
     await fetch(`/v1/projects/${created.id}/thumbnail`, { method: 'PUT', body: rec.thumbnail, credentials: 'include', headers: { 'content-type': rec.thumbnail.type || 'image/jpeg' } }).catch(() => {});
   }
-  await tx('projects', 'readwrite', (s) => s.delete(id));
+  const last = await tx<LocalRecord | undefined>('projects', 'readwrite', (s) => {
+    const read = s.get(id) as IDBRequest<LocalRecord | undefined>;
+    read.onsuccess = () => { s.delete(id); };
+    return read;
+  });
   const ref = useDoc.getState().ref;
   if (ref?.source === 'local' && ref.id === id) {
     documentGeneration++;
     useDoc.setState({ ref: { source: 'cloud', id: created.id, revision: created.revision }, status: 'saved', message: '' });
-    // Edits the browser copy didn't have yet go to the account.
-    if (useDoc.getState().unsaved) scheduleSave(0);
+    // Edits made since the copy was read go to the account, also those autosaved to the browser copy just deleted.
+    if (useDoc.getState().unsaved || last?.revision !== rec.revision) scheduleSave(0);
   }
 }

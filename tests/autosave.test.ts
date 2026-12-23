@@ -291,3 +291,22 @@ it('does not create a deleted project again', async () => {
   expect(rowNames()).toEqual([]);
   expect(docs.useDoc.getState().keptCopy).toBe('');
 });
+
+it('sends edits made while a project moves to the account', async () => {
+  mocks.rows.set('loc_1', { id: 'loc_1', name: 'L', data: named('L'), media: [], updatedAt: '' });
+  await docs.openDoc('local', 'loc_1');
+  let created = (_: unknown) => {};
+  mocks.post.mockReturnValue(new Promise((resolve) => { created = resolve; }));
+  mocks.patch.mockResolvedValue({ id: 'N', revision: 2 });
+  const moved = docs.moveToAccount('loc_1');
+  await wait(0);
+  rename('L edited');
+  await wait(1000);
+  expect(rowNames()).toEqual(['L edited']);
+  created({ id: 'N', revision: 1 });
+  await moved;
+  await wait(0);
+  expect(rowNames()).toEqual([]);
+  expect(mocks.patch.mock.calls.map((c) => c[1].body.name)).toEqual(['L edited']);
+  expect(docs.useDoc.getState()).toMatchObject({ ref: { source: 'cloud', id: 'N', revision: 2 }, status: 'saved', unsaved: false });
+});

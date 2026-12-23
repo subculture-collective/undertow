@@ -52,7 +52,9 @@ aside { background: var(--surface-panel); overflow-y: auto; }
 .layer-list .eye[aria-pressed="false"] { color: var(--text-faint); }
 .layer-list .eye:hover, .layer-list .actions button:hover:not(:disabled), .asset-list button:hover:not(:disabled) { color: var(--text); background: none; }
 .layer-list .actions { display: none; }
-.layer-list li:hover .actions, .layer-list li:focus-within .actions, .layer-list li.selected .actions { display: flex; }
+.layer-list li:has(:focus-visible) .actions, .layer-list li.selected .actions { display: flex; }
+/* Not on touch: a tap would bring them up under the finger and press one, even Delete. */
+@media (hover: hover) { .layer-list li:hover .actions { display: flex; } }
 .asset-list li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2); }
 .asset-list img { width: 18px; height: 18px; object-fit: contain; background: var(--surface-raised); }
 
