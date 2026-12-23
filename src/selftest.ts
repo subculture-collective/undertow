@@ -139,7 +139,7 @@ async function run() {
   await check('export: all templates incl. Milkdrop, 720p, 2 s each', async () => {
     const out: Record<string, unknown> = {};
     for (const t of TEMPLATES) {
-      const p = applyTemplate(t, project([]), {});
+      const p = applyTemplate(t, project([]));
       p.audioAssetId = audioAsset.meta.id;
       const res = await exportVideo(p, track, { [audioAsset.meta.id]: audioAsset }, { ...opts, end: 2 }, () => {}, signal);
       const { input, info } = await readMp4(res.blob);

@@ -1,4 +1,3 @@
-import type { RuntimeAsset } from './assets';
 import { createLayer, L, P, S, starterProject, uid, videoBackgroundIndex, type Rects } from './defaults';
 import type { BlendMode, Layer, LayerType, Project, PropsOf, Rect } from './types';
 
@@ -177,22 +176,22 @@ export const TEMPLATES: Template[] = [
  */
 const MEDIA = new Set<LayerType>(['image', 'video', 'lyrics']);
 
-export function applyTemplate(t: Template, current: Project, assets: Record<string, RuntimeAsset>): Project {
+export function applyTemplate(t: Template, current: Project): Project {
   const next = t.build();
   next.name = current.name;
   next.audioAssetId = current.audioAssetId;
+  // The tempo belongs to the song, and one set by hand can't be detected again.
+  if (current.tempo) next.tempo = current.tempo;
 
-  const firstAsset = (type: 'image' | 'video' | 'lyrics') => {
-    for (const l of current.layers) if (l.type === type && l.props.assetId && assets[l.props.assetId]) return l.props.assetId;
-    return Object.values(assets).find((a) => a.meta.kind === type)?.meta.id ?? null;
-  };
-  const fill: Record<string, string | null> = { image: firstAsset('image'), video: firstAsset('video'), lyrics: firstAsset('lyrics') };
+  // Only files the project uses, whether or not they have loaded: at startup, and on a device without them, they haven't.
   const filled = new Set<string>();
   for (const l of next.layers) {
-    if ((l.type === 'image' || l.type === 'video' || l.type === 'lyrics') && !filled.has(l.type)) {
-      l.props.assetId = fill[l.type];
-      filled.add(l.type);
-    }
+    if ((l.type !== 'image' && l.type !== 'video' && l.type !== 'lyrics') || filled.has(l.type)) continue;
+    filled.add(l.type);
+    const from = current.layers.find((c) => c.type === l.type && (c.props as { assetId: string | null }).assetId);
+    l.props.assetId = (from?.props as { assetId: string | null } | undefined)?.assetId ?? null;
+    // The sync offset corrects that lyrics file against the song.
+    if (l.type === 'lyrics' && from?.type === 'lyrics') l.props.offset = from.props.offset;
   }
 
   // Media the template has no place for (a clip, lyrics, a logo) comes along hidden, where it was,
@@ -201,7 +200,7 @@ export function applyTemplate(t: Template, current: Project, assets: Record<stri
   for (const l of current.layers) {
     if (!MEDIA.has(l.type)) continue;
     const assetId = (l.props as { assetId: string | null }).assetId;
-    if (!assetId || used.has(assetId) || !assets[assetId]) continue;
+    if (!assetId || used.has(assetId)) continue;
     used.add(assetId);
     const carried = { ...structuredClone(l), id: uid(), visible: false };
     if (l.type === 'video') next.layers.splice(videoBackgroundIndex(next.layers), 0, carried);

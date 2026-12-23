@@ -58,8 +58,9 @@ export function applyDefaults(project: Project, d: Defaults): Project {
   }
   const layers = project.layers.map((layer) => {
     let l = layer;
+    // A function, because "$$" in a replacement string means one "$".
     if (l.type === 'text' && d.artistName && PLACEHOLDER_ARTIST.test(l.props.text)) {
-      l = { ...l, props: { ...l.props, text: l.props.text.replace(PLACEHOLDER_ARTIST, d.artistName) } };
+      l = { ...l, props: { ...l.props, text: l.props.text.replace(PLACEHOLDER_ARTIST, () => d.artistName) } };
     }
     if (l.type === 'socials' && socials.length) l = { ...l, props: { ...l.props, items: structuredClone(socials) } };
     if (d.font && (l.type === 'text' || l.type === 'lyrics' || l.type === 'socials')) l = { ...l, props: { ...l.props, font: d.font } } as Layer;

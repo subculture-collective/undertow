@@ -65,8 +65,8 @@ async function renderThumb(project: Project, aspect: AspectId, assets: Record<st
   const all = { ...assets, [s.cover.meta.id]: s.cover, [s.lyrics.meta.id]: s.lyrics };
   const videoFrames = new Map<string, DecodedFrame | null>();
   for (const l of project.layers) {
-    if (l.type === 'image' && !l.props.assetId) l.props.assetId = s.cover.meta.id;
-    if (l.type === 'lyrics' && !l.props.assetId) l.props.assetId = s.lyrics.meta.id;
+    if (l.type === 'image' && !assets[l.props.assetId ?? '']) l.props.assetId = s.cover.meta.id;
+    if (l.type === 'lyrics' && !assets[l.props.assetId ?? '']) l.props.assetId = s.lyrics.meta.id;
     if (l.type !== 'video') continue;
     const clip = assets[l.props.assetId ?? ''];
     let frame: DecodedFrame | null = s.frame;
@@ -95,8 +95,8 @@ async function renderThumb(project: Project, aspect: AspectId, assets: Record<st
 }
 
 /** A template filled with the current song and artwork, plus the account's defaults when they apply to new projects. */
-function build(t: Template, current: Project, assets: Record<string, RuntimeAsset>) {
-  const p = applyTemplate(t, current, assets);
+function build(t: Template, current: Project) {
+  const p = applyTemplate(t, current);
   const d = useAccount.getState().defaults;
   return d.applyToNewProjects ? applyDefaults(p, d) : p;
 }
@@ -112,12 +112,13 @@ export function TemplateGallery({ onClose, onAddSong }: { onClose: () => void; o
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      await loadPresets();
+      // Without the presets Milkdrop stays empty; the rest of each thumbnail still draws.
+      await loadPresets().catch((e) => console.warn('Milkdrop presets failed to load', e));
       for (const t of TEMPLATES) {
         if (cancelled) return;
         const { project, assets } = useStore.getState();
         try {
-          const url = await renderThumb(build(t, project, assets), aspect, assets);
+          const url = await renderThumb(build(t, project), aspect, assets);
           if (!cancelled) setThumbs((m) => ({ ...m, [t.id]: url }));
         } catch (e) {
           console.warn('template thumbnail failed', t.id, e);
@@ -128,9 +129,8 @@ export function TemplateGallery({ onClose, onAddSong }: { onClose: () => void; o
   }, [aspect]);
 
   const choose = (t: Template) => {
-    const { project, assets } = useStore.getState();
     // A new project gets its own name; the current one stays in the library under its name.
-    void newDoc({ ...build(t, project, assets), name: 'Untitled' });
+    void newDoc({ ...build(t, useStore.getState().project), name: 'Untitled' });
     onClose();
   };
 

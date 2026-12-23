@@ -11,17 +11,20 @@ export type MediaRef = Schemas['MediaRef'];
 
 const FONT_PREFIX = fontFamily('');
 
-/** Every asset id the project refers to: the song, layer files and uploaded fonts. */
-export function referencedIds(p: Project): Set<string> {
-  const ids = new Set<string>();
-  if (p.audioAssetId) ids.add(p.audioAssetId);
+/** Every asset the project refers to, with its kind: the song, layer files and uploaded fonts. */
+function references(p: Project): Map<string, AssetKind> {
+  const refs = new Map<string, AssetKind>();
+  if (p.audioAssetId) refs.set(p.audioAssetId, 'audio');
   for (const l of p.layers) {
     const props = l.props as { assetId?: string | null; font?: string };
-    if (props.assetId) ids.add(props.assetId);
-    if (props.font?.startsWith(FONT_PREFIX)) ids.add(props.font.slice(FONT_PREFIX.length));
+    if (props.assetId) refs.set(props.assetId, l.type as AssetKind);
+    if (props.font?.startsWith(FONT_PREFIX)) refs.set(props.font.slice(FONT_PREFIX.length), 'font');
   }
-  return ids;
+  return refs;
 }
+
+/** Every asset id the project refers to. */
+export const referencedIds = (p: Project): Set<string> => new Set(references(p).keys());
 
 /**
  * The manifest to save: files present here, plus entries from the previous
@@ -47,7 +50,10 @@ export function remapAsset(p: Project, from: string, to: string): Project {
     if (props.font === fontFamily(from)) return { ...l, props: { ...props, font: fontFamily(to) } } as unknown as Layer;
     return l;
   });
-  return { ...p, audioAssetId: p.audioAssetId === from ? to : p.audioAssetId, layers };
+  if (p.audioAssetId !== from) return { ...p, layers };
+  // The tempo belongs to the song. Left on the old id it would be detected again, losing one set by hand.
+  const tempo = p.tempo?.audioAssetId === from ? { tempo: { ...p.tempo, audioAssetId: to } } : {};
+  return { ...p, audioAssetId: to, ...tempo, layers };
 }
 
 /**
@@ -59,10 +65,10 @@ export function autoRelink(p: Project, manifest: MediaRef[], assets: Record<stri
   let project = p;
   const missing: MediaRef[] = [];
   const byId = new Map(manifest.map((m) => [m.id, m]));
-  for (const id of referencedIds(p)) {
+  for (const [id, kind] of references(p)) {
     if (assets[id]) continue;
     const ref = byId.get(id);
-    if (!ref) { missing.push({ id, kind: 'image', name: 'Unknown file' }); continue; }
+    if (!ref) { missing.push({ id, kind, name: 'Unknown file' }); continue; }
     const match = Object.values(assets).find((a) => a.meta.kind === ref.kind && a.meta.name === ref.name
       && (ref.size === undefined || a.blob.size === ref.size));
     if (match) project = remapAsset(project, id, match.meta.id);

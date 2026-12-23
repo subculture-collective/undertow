@@ -55,8 +55,9 @@ interface State {
   removeAsset: (id: string) => Promise<void>;
 }
 
+/** Changes one layer. Without it (deleted, or in a project closed since) the project stays as it is. */
 const mapLayer = (p: Project, id: string, fn: (l: Layer) => Layer): Project =>
-  ({ ...p, layers: p.layers.map((l) => (l.id === id ? fn(l) : l)) });
+  (p.layers.some((l) => l.id === id) ? { ...p, layers: p.layers.map((l) => (l.id === id ? fn(l) : l)) } : p);
 
 export const useStore = create<State>((set, get) => ({
   project: loadWorkingCopy(),
@@ -70,8 +71,11 @@ export const useStore = create<State>((set, get) => ({
   change: (fn) => set((s) => {
     const now = performance.now();
     const coalesce = now - s.lastPush < COALESCE_MS;
+    const project = fn(s.project);
+    // Nothing changed (moving the top layer up), so redo stays available.
+    if (project === s.project) return s;
     return {
-      project: fn(s.project),
+      project,
       past: coalesce ? s.past : [...s.past.slice(-HISTORY_LIMIT), s.project],
       future: [],
       lastPush: now,
