@@ -115,7 +115,11 @@ export function createApp() {
     }
     // SQLSTATE class 22: input the database can't hold, such as a NUL character or a number out of range.
     const code = cause?.code ?? (err as { code?: string }).code;
-    if (code?.startsWith('22')) return problem(422, 'Some of that input contains characters or numbers that can\'t be stored.');
+    if (code?.startsWith('22')) {
+      // Logged by code alone, because the message can quote the input. A run of these may be a bug in a query of ours.
+      console.error('database refused input:', code);
+      return problem(422, 'Some of that input contains characters or numbers that can\'t be stored.');
+    }
     console.error(err);
     return problem(500, isProd ? undefined : String(err));
   });
