@@ -71,8 +71,8 @@ export const auth = betterAuth({
 
   account: {
     // Linked accounts ("attach Discord") often use a different email than the sign-in one.
-    // That only applies to deliberate linking while signed in; signing in never merges accounts by a new email.
-    accountLinking: { enabled: true, trustedProviders: ['google', 'discord'], allowDifferentEmails: true },
+    // No provider is "trusted": that would let an unverified address at the provider sign in to the account that owns it.
+    accountLinking: { enabled: true, allowDifferentEmails: true },
     encryptOAuthTokens: true,
   },
 
@@ -91,9 +91,12 @@ export const auth = betterAuth({
     ipAddress: { ipAddressHeaders: ['cf-connecting-ip', 'x-forwarded-for'] },
   },
 
+  // Keys are managed through /v1/keys, which enforces the plan's limit. The plugin's own routes don't.
+  disabledPaths: ['/api-key/create', '/api-key/update', '/api-key/delete', '/api-key/list', '/api-key/get'],
+
   plugins: [
     // Keys are verified and rate limited by our own middleware (per plan), not the plugin's defaults.
-    apiKey({ defaultPrefix: 'ut_', apiKeyHeaders: ['x-api-key'], rateLimit: { enabled: false }, enableMetadata: true }),
+    apiKey({ defaultPrefix: 'ut_', apiKeyHeaders: ['x-api-key'], rateLimit: { enabled: false }, enableMetadata: true, maximumNameLength: 80 }),
     openAPI({ disableDefaultReference: true }),
   ],
 });

@@ -20,6 +20,9 @@ export const pool = new pg.Pool({
 });
 // An idle client can lose its connection (database restart, network). Without a listener that error crashes the process.
 pool.on('error', (error) => console.error('idle database connection failed', error));
+// The pool stops listening while a client is checked out, e.g. during a transaction. Its queries still
+// reject, but the client's own 'error' event needs a listener too.
+pool.on('connect', (client) => client.on('error', (error) => console.error('database connection failed', error)));
 export const schema = { ...authSchema, ...appSchema };
 export const db = drizzle({ client: pool, schema, casing: 'snake_case' });
 export type DB = typeof db;

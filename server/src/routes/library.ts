@@ -99,8 +99,12 @@ library.openapi(createRoute({
 
 function stripAssets<L extends Record<string, unknown>>(layer: L): L {
   const props = layer.props as Record<string, unknown> | undefined;
-  if (!props || !('assetId' in props)) return layer;
-  return { ...layer, props: { ...props, assetId: null } };
+  if (!props || typeof props !== 'object') return layer;
+  const clean = { ...props };
+  if ('assetId' in clean) clean.assetId = null;
+  // An uploaded font is a file too; fall back to the editor's default.
+  if (typeof clean.font === 'string' && clean.font.startsWith('vz-')) clean.font = 'Inter';
+  return { ...layer, props: clean };
 }
 
 library.openapi(createRoute({

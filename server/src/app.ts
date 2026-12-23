@@ -2,6 +2,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Scalar } from '@scalar/hono-api-reference';
 import { cors } from 'hono/cors';
+import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -103,6 +104,8 @@ export function createApp() {
   app.notFound(() => problem(404, 'No such endpoint.'));
   app.onError((err) => {
     if (err instanceof ApiError) return problem(err.status, err.detail, err.headers);
+    // Hono's own refusals, e.g. malformed JSON or a wrong content type.
+    if (err instanceof HTTPException) return problem(err.status, err.message);
     // Every connection busy for DATABASE_CONNECT_TIMEOUT_MS, or a statement past its limit (57014): overloaded, not broken.
     // Drizzle wraps driver errors; the pg error is the cause.
     const cause = (err as { cause?: { message?: string; code?: string } }).cause;
@@ -110,6 +113,9 @@ export function createApp() {
       console.error('database busy:', cause?.message ?? err.message);
       return problem(503, 'The service is busy. Try again in a moment.', { 'Retry-After': '5' });
     }
+    // SQLSTATE class 22: input the database can't hold, such as a NUL character or a number out of range.
+    const code = cause?.code ?? (err as { code?: string }).code;
+    if (code?.startsWith('22')) return problem(422, 'Some of that input contains characters or numbers that can\'t be stored.');
     console.error(err);
     return problem(500, isProd ? undefined : String(err));
   });

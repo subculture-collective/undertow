@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { createMiddleware } from 'hono/factory';
 import { auth } from '../auth.js';
-import { db } from '../db/index.js';
+import { db, pool } from '../db/index.js';
 import { billingCustomer, profile, usageEvent } from '../db/schema.js';
 import { creatorAccess } from './billing-policy.js';
 import { planFor, type Plan } from './plans.js';
@@ -32,20 +32,35 @@ export async function planOf(userId: string) {
 }
 
 /**
+ * The auth library reports a busy database as a bad key or a failed session.
+ * Ask the database before answering, so its timeout reaches the 503 handler.
+ */
+const databaseAnswers = () => pool.query('select 1');
+
+/**
  * Requires a caller, applies the plan's per-minute limit, and records the
  * request for usage reporting once the response is ready.
  */
-export const requireCaller = createMiddleware<AppEnv>(async (c, next) => {
-  const headers = c.req.raw.headers;
-  const key = keyFrom(headers);
+const callerMiddleware = (allowKeys: boolean) => createMiddleware<AppEnv>(async (c, next) => {
+  const headers = new Headers(c.req.raw.headers);
+  const key = allowKeys ? keyFrom(headers) : null;
+  if (!allowKeys) {
+    headers.delete('authorization');
+    headers.delete('x-api-key');
+  }
   let caller: Caller;
   if (key) {
     const res = await auth.api.verifyApiKey({ body: { key } }).catch(() => null);
-    if (!res?.valid || !res.key) fail(401, 'That API key is invalid, disabled or expired.');
+    if (!res?.valid || !res.key) {
+      await databaseAnswers();
+      fail(401, 'That API key is invalid, disabled or expired.');
+    }
     const planName = await planOf(res.key.referenceId);
     caller = { userId: res.key.referenceId, apiKeyId: res.key.id, planName, plan: planFor(planName) };
   } else {
-    const session = await auth.api.getSession({ headers });
+    // No refresh: its Set-Cookie would be dropped here, and the browser's own session check would then skip renewing it.
+    const session = await auth.api.getSession({ headers, query: { disableRefresh: true } })
+      .catch(async (error: unknown) => { await databaseAnswers(); throw error; });
     if (!session) fail(401);
     const planName = await planOf(session.user.id);
     caller = { userId: session.user.id, apiKeyId: null, planName, plan: planFor(planName) };
@@ -69,3 +84,7 @@ export const requireCaller = createMiddleware<AppEnv>(async (c, next) => {
     userId: caller.userId, apiKeyId: caller.apiKeyId, method: c.req.method, route, status: c.res.status,
   }).catch((e) => console.error('usage insert failed', e));
 });
+
+export const requireCaller = callerMiddleware(true);
+/** For billing: a browser session only; API keys are ignored. */
+export const requireSession = callerMiddleware(false);

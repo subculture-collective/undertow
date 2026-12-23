@@ -183,13 +183,18 @@ export class Billing {
 
   async beforeDelete(userId: string) {
     await this.withLease(userId, async ({ row, token }) => {
-      const current = await this.synchronize(row, token);
-      if (current.subscriptionId && !terminal.has(current.status)) fail(409, 'Cancel your subscription and wait for it to end before deleting your account.');
+      const requireNoSubscription = async () => {
+        const current = await this.synchronize(row, token);
+        if (current.subscriptionId && !terminal.has(current.status)) fail(409, 'Cancel your subscription and wait for it to end before deleting your account.');
+      };
+      await requireNoSubscription();
       if (row.customerId) {
         // An open checkout could become a subscription after the account disappears.
         for await (const session of this.stripe.checkout.sessions.list({ customer: row.customerId, status: 'open', limit: 100 })) {
           if (session.metadata?.app === 'undertow') await this.stripe.checkout.sessions.expire(session.id);
         }
+        // One may have been paid between the first check and the list above.
+        await requireNoSubscription();
       }
       await this.write(userId, token, (tx) => tx.update(billingCustomer).set({ deletingAt: new Date() }).where(eq(billingCustomer.userId, userId)));
     });

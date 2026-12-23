@@ -49,6 +49,8 @@ Roll out API and worker images together when changing the claim protocol.
 | The worker dies | The API checks every minute. A running job with no progress for 3 minutes is re-queued once, then failed |
 | The owner cancels during an upload | The cancellation goes through straight away. The upload finishes streaming, is refused with `409` and its temporary file is deleted |
 | The render is slower than `RENDER_TIMEOUT_MINUTES` (default 60) | The job fails |
+| The render page stops responding for 60 seconds | The job fails, and the worker moves on to the next one |
+| A layout asks for more than 5000 particles in one layer | Creating the render returns `422` |
 
 ## Running the worker
 

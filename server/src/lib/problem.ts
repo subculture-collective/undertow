@@ -15,6 +15,7 @@ const TITLES: Record<number, [string, string]> = {
   404: ['not-found', 'Not found'],
   409: ['conflict', 'Conflict'],
   413: ['too-large', 'Payload too large'],
+  415: ['unsupported-type', 'Unsupported content type'],
   422: ['invalid', 'Validation failed'],
   429: ['rate-limited', 'Too many requests'],
   501: ['not-implemented', 'Not implemented yet'],

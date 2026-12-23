@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,7 +17,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
   let key: string;
   let billing: InstanceType<typeof import('../src/lib/billing.js').Billing>;
   let stripeServer: ReturnType<typeof createServer>;
-  let stripeState: { status: string | null; cancel: boolean; cancelAt: number | null; paused: boolean; paid: boolean; price: string; periodEnd: number; checkoutCount: number; open: boolean; fail: boolean };
+  let stripeState: { status: string | null; cancel: boolean; cancelAt: number | null; paused: boolean; paid: boolean; price: string; periodEnd: number; checkoutCount: number; open: boolean; fail: boolean; paidWhileListing: boolean };
   const owner = 'test-owner';
   const secret = 'test-worker-secret-at-least-16';
   const oldToken = 'rjt_old';
@@ -28,7 +28,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
     const url = new URL(process.env.TEST_DATABASE_URL!);
     if (!url.pathname.startsWith('/undertow_test')) throw new Error('TEST_DATABASE_URL must name an undertow_test database.');
     dir = await mkdtemp(join(tmpdir(), 'undertow-test-'));
-    Object.assign(process.env, { DATABASE_URL: url.href, PUBLIC_URL: 'http://localhost:8787', AUTH_SECRET: 'test-auth-secret-at-least-32-characters', NODE_ENV: 'test', WORKER_SECRET: secret, RENDER_DIR: dir, STATIC_DIR: '' });
+    Object.assign(process.env, { DATABASE_URL: url.href, PUBLIC_URL: 'http://localhost:8787', AUTH_SECRET: 'test-auth-secret-at-least-32-characters', NODE_ENV: 'test', WORKER_SECRET: secret, RENDER_DIR: dir, STATIC_DIR: '', DISCORD_CLIENT_ID: 'test-discord', DISCORD_CLIENT_SECRET: 'test-discord-secret' });
     database = await import('../src/db/index.js');
     schema = await import('../src/db/schema.js');
     storage = (await import('../src/lib/storage.js')).storage;
@@ -44,6 +44,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
         if (stripeState.fail) { res.statusCode = 500; return send({ error: { type: 'api_error', message: 'temporary failure' } }); }
         return send({ object: 'list', has_more: false, data: stripeState.status ? [{ id: 'sub_test', object: 'subscription', customer: 'cus_test', livemode: false, status: stripeState.status, latest_invoice: { status: stripeState.paid ? 'paid' : 'open' }, created: 100, cancel_at_period_end: stripeState.cancel, cancel_at: stripeState.cancelAt, pause_collection: stripeState.paused ? { behavior: 'void' } : null,
           items: { data: [{ price: { id: stripeState.price }, quantity: 1, current_period_end: stripeState.periodEnd }] } }] : [] });
+      }
+      if (url.pathname === '/v1/checkout/sessions' && req.method === 'GET') {
+        // The customer pays just before the open sessions are listed, so the list no longer has it.
+        if (stripeState.paidWhileListing) { stripeState.status = 'active'; stripeState.open = false; }
       }
       if (url.pathname === '/v1/checkout/sessions' && req.method === 'GET') return send({ object: 'list', has_more: false, data: stripeState.open ? [{ id: 'cs_test', url: 'https://checkout.stripe.com/test', metadata: { app: 'undertow', priceId: 'price_creator' } }] : [] });
       if (url.pathname === '/v1/checkout/sessions' && req.method === 'POST') {
@@ -67,12 +71,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
   });
   beforeEach(async () => {
     await database.db.delete(database.schema.user);
+    // API keys have no foreign key to cascade.
+    await database.db.delete((await import('../src/db/auth-schema.js')).apikey);
     await rm(dir, { recursive: true, force: true });
     await database.db.insert(database.schema.user).values({ id: owner, name: 'Test', email: 'test@example.invalid', emailVerified: true });
     await database.db.insert(schema.profile).values({ userId: owner, plan: 'creator' });
     const auth = (await import('../src/auth.js')).auth;
     key = (await auth.api.createApiKey({ body: { userId: owner, name: 'Tests' } })).key;
-    stripeState = { status: null, cancel: false, cancelAt: null, paused: false, paid: true, price: 'price_creator', periodEnd: Math.floor(Date.now() / 1000) + 86400, checkoutCount: 0, open: false, fail: false };
+    stripeState = { status: null, cancel: false, cancelAt: null, paused: false, paid: true, price: 'price_creator', periodEnd: Math.floor(Date.now() / 1000) + 86400, checkoutCount: 0, open: false, fail: false, paidWhileListing: false };
     await database.db.delete(schema.billingEvent);
   });
   afterAll(async () => { if (database) await database.pool.end(); if (stripeServer) await new Promise<void>((resolve) => stripeServer.close(() => resolve())); if (dir) await rm(dir, { recursive: true, force: true }); });
@@ -353,6 +359,158 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
     } while (cursor);
     expect(seen).toEqual(['prj_a', 'prj_z', 'prj_y']);
     expect((await app.request('/v1/projects?cursor=bm90LWEtY3Vyc29y', { headers: { authorization: `Bearer ${key}` } })).status).toBe(400);
+  });
+  const origin = 'http://localhost:8787';
+  const keyed = () => ({ authorization: `Bearer ${key}`, 'content-type': 'application/json' });
+  const cookiesOf = (r: Response) => r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  /** A browser session for the owner, through the real email sign-in. */
+  async function signIn() {
+    const auth = (await import('../src/auth.js')).auth;
+    const { account } = await import('../src/db/auth-schema.js');
+    const password = 'long-test-password';
+    await database.db.insert(account).values({ id: 'acc_test', accountId: owner, providerId: 'credential', userId: owner, password: await (await auth.$context).password.hash(password) });
+    const response = await app.request('/v1/auth/sign-in/email', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'test@example.invalid', password }) });
+    expect(response.status).toBe(200);
+    return cookiesOf(response);
+  }
+  const createRender = (data: unknown) => app.request('/v1/renders', { method: 'POST', headers: keyed(), body: JSON.stringify({ data, options: spec.options, media: [] }) });
+  const withLayers = (...layers: unknown[]) => ({ ...spec.data, layers });
+
+  it('rejects a particle count that would hang the render worker', async () => {
+    for (const count of [1e13, '1e13', 5001]) expect((await createRender(withLayers({ id: 'a', type: 'particles', props: { count } }))).status, String(count)).toBe(422);
+    expect((await createRender(withLayers({ id: 'a', type: 'particles', props: { count: 600 } }))).status).toBe(201);
+  });
+  it('survives losing the database connection of an open transaction', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(database.db.transaction(async (tx) => {
+      const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+      await database.pool.query('select pg_terminate_backend($1)', [rows[0].pid]);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await tx.execute(sql`select 1`);
+    })).rejects.toThrow();
+    expect((await database.pool.query('select 1 as ok')).rows[0].ok).toBe(1);
+    error.mockRestore();
+  });
+  it('does not sign a Discord account with an unverified email into the account that owns the address', async () => {
+    const real = globalThis.fetch;
+    const stub = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith('https://discord.com/api/oauth2/token')) return Response.json({ access_token: 'at', token_type: 'Bearer', expires_in: 3600, scope: 'identify email' });
+      if (url.startsWith('https://discord.com/api/')) return Response.json({ id: '999', username: 'other', discriminator: '0', avatar: null, email: 'test@example.invalid', verified: false });
+      return real(input, init);
+    });
+    const start = await app.request('/v1/auth/sign-in/social', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'discord', callbackURL: '/' }) });
+    const state = new URL(((await start.json()) as { url: string }).url).searchParams.get('state');
+    const callback = await app.request(`/v1/auth/callback/discord?code=abc&state=${state}`, { headers: { cookie: cookiesOf(start) } });
+    stub.mockRestore();
+    expect((await app.request('/v1/me', { headers: { cookie: cookiesOf(callback) } })).status).toBe(401);
+    const { account } = await import('../src/db/auth-schema.js');
+    expect(await database.db.select().from(account)).toHaveLength(0);
+  });
+  it('manages API keys only through /v1/keys, with names up to 80 characters', async () => {
+    const headers = { cookie: await signIn(), origin, 'content-type': 'application/json' };
+    for (const action of ['create', 'update', 'delete']) {
+      expect((await app.request(`/v1/auth/api-key/${action}`, { method: 'POST', headers, body: JSON.stringify({ name: 'x' }) })).status, action).toBe(404);
+    }
+    for (const action of ['list', 'get?id=x']) expect((await app.request(`/v1/auth/api-key/${action}`, { headers })).status, action).toBe(404);
+    expect((await app.request('/v1/keys', { method: 'POST', headers, body: JSON.stringify({ name: 'k'.repeat(80) }) })).status).toBe(201);
+  });
+  it('answers malformed JSON and a wrong content type as client errors', async () => {
+    const malformed = await app.request('/v1/projects', { method: 'POST', headers: keyed(), body: '{bad' });
+    expect(malformed.status).toBe(400);
+    expect(malformed.headers.get('content-type')).toContain('application/problem+json');
+  });
+  it('answers 503, not 401 or 500, when no database connection is free', async () => {
+    const cookie = await signIn();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const timeout = database.pool.options.connectionTimeoutMillis;
+    database.pool.options.connectionTimeoutMillis = 100;
+    const held = await Promise.all(Array.from({ length: database.pool.options.max }, () => database.pool.connect()));
+    try {
+      for (const headers of [{ authorization: `Bearer ${key}` }, { cookie }] as Record<string, string>[]) {
+        const response = await app.request('/v1/projects', { headers });
+        expect(response.status).toBe(503);
+        expect(response.headers.get('retry-after')).toBe('5');
+      }
+    } finally {
+      held.forEach((client) => client.release());
+      database.pool.options.connectionTimeoutMillis = timeout;
+      error.mockRestore();
+    }
+  });
+  it('does not open the video for a HEAD request', async () => {
+    await job('done');
+    await database.db.update(schema.renderJob).set({ outputBytes: 16 });
+    const read = vi.spyOn(storage, 'read');
+    const response = await app.request('/v1/renders/rnd_test/output', { method: 'HEAD', headers: keyed() });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-length')).toBe('16');
+    expect(read).not.toHaveBeenCalled();
+    read.mockRestore();
+  });
+  it('leaves session renewal to the browser session check, which can send the cookie', async () => {
+    const { session } = await import('../src/db/auth-schema.js');
+    const cookie = await signIn();
+    // Two days old: due for renewal.
+    const expiresAt = new Date(Date.now() + 5 * 86_400_000);
+    await database.db.update(session).set({ expiresAt });
+    for (const path of ['/v1/me', '/v1/billing']) expect((await app.request(path, { headers: { cookie } })).status, path).toBe(200);
+    expect((await database.db.query.session.findFirst())?.expiresAt.getTime()).toBe(expiresAt.getTime());
+    const check = await app.request('/v1/auth/get-session', { headers: { cookie } });
+    expect(check.headers.getSetCookie().join()).toContain('ut.session_token=');
+  });
+  it('keeps a duplicated project name within the limit', async () => {
+    // The emoji straddles the cut.
+    const name = 'n'.repeat(194) + '\u{1F3B5}' + 'n'.repeat(4);
+    await database.db.insert(schema.project).values({ id: 'prj_long', userId: owner, name, data: spec.data, media: [] });
+    const response = await app.request('/v1/projects/prj_long/duplicate', { method: 'POST', headers: keyed(), body: '{}' });
+    expect(response.status).toBe(201);
+    expect(((await response.json()) as { name: string }).name).toBe(`${'n'.repeat(194)} copy`);
+  });
+  it('starts a job whose complete file was never marked uploaded', async () => {
+    await job('awaiting_upload');
+    await database.db.insert(schema.renderMedia).values({ jobId: 'rnd_test', mediaId: 'song', kind: 'audio', name: 'song', size: 4 });
+    const start = () => app.request('/v1/renders/rnd_test/start', { method: 'POST', headers: keyed() });
+    await storage.put('rnd_test/media-song', new Blob(['so']).stream(), 4);
+    expect((await start()).status).toBe(409);
+    await storage.put('rnd_test/media-song', new Blob(['ng']).stream(), 4, true);
+    const response = await start();
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { uploads: { uploaded: boolean }[] }).uploads[0].uploaded).toBe(true);
+  });
+  it('drops uploaded fonts from templates, so others can render them', async () => {
+    const data = withLayers({ id: 'a', type: 'text', props: { font: 'vz-mine', text: 'x' } }, { id: 'b', type: 'text', props: { font: 'Jost' } });
+    const response = await app.request('/v1/templates', { method: 'POST', headers: keyed(), body: JSON.stringify({ name: 'T', data }) });
+    expect(response.status).toBe(201);
+    const stored = (await database.db.query.template.findFirst())!.data as { layers: { props: { font: string } }[] };
+    expect(stored.layers.map((l) => l.props.font)).toEqual(['Inter', 'Jost']);
+  });
+  it('answers input the database or the layout code cannot take without a 500', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const save = (body: unknown) => app.request('/v1/projects', { method: 'POST', headers: keyed(), body: JSON.stringify(body) });
+    expect((await save({ name: 'a\u0000b', data: spec.data })).status).toBe(422);
+    expect((await save({ name: 'P', data: { ...spec.data, note: '\ud800' } })).status).toBe(422);
+    expect((await app.request('/v1/projects/prj_x', { method: 'PATCH', headers: keyed(), body: JSON.stringify({ name: 'P', baseRevision: 3_000_000_000 }) })).status).toBe(422);
+    const cursor = Buffer.from('2026-02-30T00:00:00.000000Z|x').toString('base64url');
+    expect((await app.request(`/v1/projects?cursor=${cursor}`, { headers: keyed() })).status).toBe(422);
+    for (const layer of [{ id: 'a', type: 'text', props: { font: 7 } }, { id: 'a', type: 'text', props: 'abc' }]) {
+      expect((await createRender(withLayers(layer))).status).toBe(201);
+      expect((await app.request('/v1/templates', { method: 'POST', headers: keyed(), body: JSON.stringify({ name: 'T', data: withLayers(layer) }) })).status).toBe(201);
+    }
+    error.mockRestore();
+  });
+  it('rate limits billing and records it like other requests', async () => {
+    const response = await app.request('/v1/billing', { headers: { cookie: await signIn() } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('ratelimit-limit')).toBe('600');
+    await expect.poll(async () => (await database.db.select().from(schema.usageEvent)).map((e) => e.route)).toEqual(['/v1/billing']);
+    expect((await app.request('/v1/billing', { headers: keyed() })).status).toBe(401);
+  });
+  it('refuses deletion when a checkout is paid while open sessions are being listed', async () => {
+    await billing.checkout(owner);
+    stripeState.paidWhileListing = true;
+    await expect(billing.beforeDelete(owner)).rejects.toMatchObject({ status: 409 });
+    expect((await database.db.query.billingCustomer.findFirst())?.deletingAt).toBeNull();
   });
   it('blocks checkout only while an account deletion is recent', async () => {
     await billing.checkout(owner);

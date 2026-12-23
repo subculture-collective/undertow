@@ -139,7 +139,8 @@ projects.openapi(createRoute({
 }), async (c) => {
   const { userId, plan } = c.get('caller');
   const src = await own(c.req.valid('param').id, userId);
-  const name = c.req.valid('json')?.name ?? `${src.name} copy`;
+  // Names stop at 200 characters; don't let the cut split an emoji in half.
+  const name = c.req.valid('json')?.name ?? `${src.name.slice(0, 195).replace(/[\uD800-\uDBFF]$/, '')} copy`;
   const r = await withOwnerLock(userId, async (tx) => {
     await checkQuota(tx, userId, plan.maxProjects);
     const [r] = await tx.insert(project).values({

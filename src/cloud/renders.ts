@@ -91,6 +91,7 @@ export async function submitRender(
   const job = await unwrap(api.POST('/v1/renders', { body: { data: project as never, media, options } }));
   const total = job.uploads.reduce((s, u) => s + u.size, 0);
   let done = 0;
+  let started: RenderJob;
   try {
     for (const u of job.uploads) {
       // Chunks stay under the 100 MB request limit of the Cloudflare tunnel in front of the API.
@@ -101,12 +102,12 @@ export async function submitRender(
         done += chunk.size;
       }
     }
+    started = await unwrap(api.POST('/v1/renders/{id}/start', { params: { path: { id: job.id } } }));
   } catch (e) {
     // A job left waiting for uploads still holds a render slot and its minutes; cancelling refunds them.
     await api.DELETE('/v1/renders/{id}', { params: { path: { id: job.id } } }).catch(() => {});
     throw e;
   }
-  const started = await unwrap(api.POST('/v1/renders/{id}/start', { params: { path: { id: job.id } } }));
   // The job is running; a failed list refresh must not report it as failed and invite a paid retry.
   await useRenders.getState().refresh().catch(() => {});
   return started;

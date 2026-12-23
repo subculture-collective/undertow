@@ -77,6 +77,18 @@ async function progress(job: Claim, pct: number) {
   if (!body.continue) throw new Cancelled('The job was cancelled.');
 }
 
+/** How long the render page may go without answering before the job is given up. */
+const PAGE_ANSWER_MS = 60_000;
+
+/** `page.evaluate` has no timeout of its own: a page stuck in a loop would hold the only worker for good. */
+function answerWithin<T>(answer: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The render page stopped responding.')), PAGE_ANSWER_MS);
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+}
+
 async function render(job: Claim, dir: string): Promise<string> {
   const browser = await chromium.launch({
     headless: true,
@@ -102,7 +114,7 @@ async function render(job: Claim, dir: string): Promise<string> {
 
     for (;;) {
       // Runs in the page; the worker is compiled without DOM types, hence globalThis.
-      const s = await page.evaluate(() => (globalThis as unknown as { __render?: { frame: number; frames: number; done: boolean; error: string | null } }).__render);
+      const s = await answerWithin(page.evaluate(() => (globalThis as unknown as { __render?: { frame: number; frames: number; done: boolean; error: string | null } }).__render));
       if (s?.error) throw new Error(`Render page: ${s.error}`);
       // Frames are 0-90%; muxing and upload make up the rest.
       await progress(job, s?.frames ? (s.frame / s.frames) * 90 : 0);

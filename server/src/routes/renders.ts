@@ -57,14 +57,18 @@ async function own(id: string, userId: string) {
   return job;
 }
 
+/** The editor's particle slider stops at 600. */
+const MAX_PARTICLES = 5000;
+
 /** Asset ids a layout refers to: the song, layer files and uploaded fonts ("vz-<id>" families). */
 function referencedIds(data: z.infer<typeof ProjectData>) {
   const ids = new Set<string>();
   if (data.audioAssetId) ids.add(data.audioAssetId);
   for (const l of data.layers) {
-    const props = (l as { props?: { assetId?: string | null; font?: string } }).props;
+    const props = (l as { props?: { assetId?: string | null; font?: unknown } }).props;
     if (props?.assetId) ids.add(props.assetId);
-    if (props?.font?.startsWith('vz-')) ids.add(props.font.slice(3));
+    // Layer props aren't validated, so `font` can be anything.
+    if (typeof props?.font === 'string' && props.font.startsWith('vz-')) ids.add(props.font.slice(3));
   }
   return ids;
 }
@@ -91,6 +95,10 @@ renders.openapi(createRoute({
   const seconds = Math.ceil(o.end - o.start);
   if (o.shortSide > plan.renderMaxShortSide) fail(403, `Your plan renders up to ${plan.renderMaxShortSide}p.`);
   if (seconds > plan.renderMaxSeconds) fail(403, `Your plan renders up to ${Math.floor(plan.renderMaxSeconds / 60)} minutes per video.`);
+  // Particles are drawn one at a time in every frame, so an absurd count would hang the render worker.
+  if (data!.layers.some((l) => l.type === 'particles' && Number((l as { props?: { count?: unknown } }).props?.count) > MAX_PARTICLES)) {
+    fail(422, `A particles layer can have up to ${MAX_PARTICLES} particles.`);
+  }
   // Only files the layout actually uses are uploaded; every one it uses must be listed.
   const needed = referencedIds(data!);
   const media = body.media.filter((m) => needed.has(m.id));
@@ -183,7 +191,13 @@ renders.openapi(createRoute({
   const queued = await db.transaction(async (tx) => {
     const job = await lockOwn(tx, id, c.get('caller').userId);
     if (job.status !== 'awaiting_upload') fail(409, `The job is already ${job.status}.`);
-    const pending = await tx.select({ name: renderMedia.name }).from(renderMedia).where(and(eq(renderMedia.jobId, id), eq(renderMedia.uploaded, false)));
+    const unmarked = await tx.select().from(renderMedia).where(and(eq(renderMedia.jobId, id), eq(renderMedia.uploaded, false)));
+    const pending: typeof unmarked = [];
+    for (const m of unmarked) {
+      // A chunk can reach the disk and then fail to be recorded; the file itself says whether it is complete.
+      if (await storage.size(`${id}/media-${m.mediaId}`) !== m.size) pending.push(m);
+      else await tx.update(renderMedia).set({ uploaded: true }).where(and(eq(renderMedia.jobId, id), eq(renderMedia.mediaId, m.mediaId)));
+    }
     if (pending.length) fail(409, `Still waiting for: ${pending.map((p) => p.name).join(', ')}.`);
     const [queued] = await tx.update(renderJob).set({ status: 'queued' }).where(eq(renderJob.id, id)).returning();
     return queued;
@@ -213,10 +227,13 @@ renders.openapi(createRoute({
   const job = await own(c.req.valid('param').id, c.get('caller').userId);
   if (job.status !== 'done') fail(409, job.status === 'expired' ? 'This render has expired and was deleted.' : `The job is ${job.status}.`);
   const file = (job.spec as Spec).name.replace(/[^\w\- ]+/g, '').trim() || 'undertow';
-  return c.body(storage.read(`${job.id}/output.mp4`), 200, {
+  const headers = {
     'content-type': 'video/mp4', 'content-length': String(job.outputBytes ?? ''),
     'content-disposition': `attachment; filename="${file}-${(job.spec as Spec).options.aspect}.mp4"`,
-  });
+  };
+  // Hono answers HEAD with this handler and drops the body, which would leave the file open.
+  if (c.req.method === 'HEAD') return c.body(null, 200, headers);
+  return c.body(storage.read(`${job.id}/output.mp4`), 200, headers);
 });
 
 renders.openapi(createRoute({
