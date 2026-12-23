@@ -1,5 +1,6 @@
 import butterchurnModule from 'butterchurn';
 import type { AudioFrame } from '../audio/analysis';
+import { watchContext } from './glContext';
 import { cycleSegment, pickPreset, presetPool } from './presetPool';
 import type { MilkdropProps, Tempo } from '../types';
 
@@ -8,7 +9,16 @@ let presets: PresetMap | null = null;
 let presetNames: string[] = [];
 let loading: Promise<PresetMap> | null = null;
 
-/** The preset packs are several MB, so they load on first use. */
+export const NO_WEBGL2 = 'Milkdrop needs WebGL2, which this browser or graphics card doesn’t offer.';
+
+/** Why Milkdrop can't run here, or null. */
+export function milkdropProblem(): string | null {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  return gl ? null : NO_WEBGL2;
+}
+
+/** The preset packs are several MB, so they load on first use. A failed download is tried again on the next call. */
 export function loadPresets(): Promise<PresetMap> {
   loading ??= Promise.all([
     import('butterchurn-presets'),
@@ -22,9 +32,10 @@ export function loadPresets(): Promise<PresetMap> {
       Object.assign(all, pack.getPresets());
     }
     presets = all;
-    presetNames = Object.keys(all).sort((a, b) => a.localeCompare(b));
+    // The seeded preset cycle picks by position, so the order must not depend on the browser's language.
+    presetNames = Object.keys(all).sort(new Intl.Collator('en').compare);
     return all;
-  });
+  }).catch((e) => { loading = null; throw e; });
   return loading;
 }
 export const getPresetNames = () => presetNames;
@@ -48,6 +59,7 @@ interface Visualizer {
 
 export class MilkInstance {
   readonly canvas = document.createElement('canvas');
+  readonly context = watchContext(this.canvas);
   private viz: Visualizer;
   private loadedKey = '';
   private poolFor: { key: string; pool: readonly string[] } = { key: '', pool: [] };
@@ -59,6 +71,9 @@ export class MilkInstance {
     this.canvas.height = h;
     this.viz = butterchurn.createVisualizer(sharedAudioCtx, this.canvas, { width: w, height: h, pixelRatio: 1, textureRatio: 1 });
   }
+
+  private get gl() { return this.canvas.getContext('webgl2') as WebGL2RenderingContext | null; }
+  get lost() { return this.gl?.isContextLost() ?? true; }
 
   resize(w: number, h: number) {
     if (w === this.canvas.width && h === this.canvas.height) return;
@@ -103,6 +118,6 @@ export class MilkInstance {
   currentPreset() { return this.loadedKey.split('|')[0]; }
 
   dispose() {
-    (this.canvas.getContext('webgl2') as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext();
+    this.gl?.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

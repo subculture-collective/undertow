@@ -3,7 +3,7 @@ import { registerThumbnailSource } from '../cloud/documents';
 import { Compositor } from '../render/compositor';
 import { loadPresets } from '../render/milkdrop';
 import { useStore } from '../store';
-import { ASPECTS, type Rect } from '../types';
+import { ASPECTS, type Layer, type Rect } from '../types';
 import { withLyricPreview } from './LyricTimingEditor';
 import { currentTime, usePlayer } from './player';
 
@@ -25,6 +25,7 @@ export function Stage() {
   // Saves take their preview image from this canvas.
   useEffect(() => registerThumbnailSource(() => canvasRef.current), []);
   const compRef = useRef<Compositor | null>(null);
+  const pushed = useRef(false);
   const [area, setArea] = useState({ w: 640, h: 360 });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
@@ -35,7 +36,18 @@ export function Stage() {
   const layers = useStore((s) => s.project.layers);
   const A = ASPECTS[aspect];
 
-  useEffect(() => { loadPresets().then(() => setPresetsReady(true)); }, []);
+  useEffect(() => {
+    let timer = 0, wait = 5_000;
+    const load = () => {
+      loadPresets().then(() => setPresetsReady(true), (e) => {
+        console.warn('Milkdrop presets did not load; trying again soon.', e);
+        timer = window.setTimeout(load, wait);
+        wait = Math.min(wait * 2, 300_000);
+      });
+    };
+    load();
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const ro = new ResizeObserver(([e]) => setArea({ w: e.contentRect.width, h: e.contentRect.height }));
@@ -78,24 +90,27 @@ export function Stage() {
 
   const onPointerDown = (e: React.PointerEvent, handle: Handle, id?: string) => {
     e.stopPropagation();
+    if (e.button !== 0) return;
     const s = useStore.getState();
     const p = toFrac(e);
-    let target = id;
-    if (!target) {
+    const full = (l: Layer) => { const r = l.rects[s.aspect]; return r.w >= 0.99 && r.h >= 0.99; };
+    const held = s.project.layers.find((l) => l.id === id);
+    let layer = held;
+    // A selected full-frame layer covers the stage, so a press on it can also mean the smaller layer under the pointer.
+    if (!layer || (handle === 'move' && full(layer))) {
       // Pick the top-most layer under the pointer, preferring anything smaller than the full frame.
       const hits = [...s.project.layers].reverse().filter((l) => {
         const r = l.rects[s.aspect];
         return l.visible && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
       });
-      const full = (l: (typeof hits)[number]) => { const r = l.rects[s.aspect]; return r.w >= 0.99 && r.h >= 0.99; };
-      target = (hits.find((l) => !full(l)) ?? hits[0])?.id;
-      s.select(target ?? null);
-      if (!target) return;
+      layer = hits.find((l) => !full(l)) ?? held ?? hits[0];
+      s.select(layer?.id ?? null);
+      if (!layer) return;
     }
-    const layer = s.project.layers.find((l) => l.id === target)!;
     (e.target as Element).setPointerCapture(e.pointerId);
+    pushed.current = false;
     useStore.setState({ lastPush: 0 }); // each drag is its own undo step
-    setDrag({ id: target, handle, start: layer.rects[s.aspect], px: p.x, py: p.y });
+    setDrag({ id: layer.id, handle, start: layer.rects[s.aspect], px: p.x, py: p.y });
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -129,6 +144,9 @@ export function Stage() {
       }
     }
     setGuides({ x: gx, y: gy });
+    // After the first move, keep the rest of the drag in the same undo step, pauses included.
+    if (pushed.current) useStore.setState({ lastPush: performance.now() });
+    pushed.current = true;
     useStore.getState().setRect(drag.id, useStore.getState().aspect, { x, y, w, h });
   };
 

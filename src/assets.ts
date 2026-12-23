@@ -1,3 +1,4 @@
+import { ALL_FORMATS, BlobSource, Input } from 'mediabunny';
 import { decodeAudio, type AudioTrack } from './audio/analysis';
 import { parseLyrics, type LyricCue } from './audio/lyrics';
 import { stemsKey, type StemTracks } from './audio/stems';
@@ -57,6 +58,12 @@ export async function hydrate(meta: AssetMeta, blob: Blob): Promise<RuntimeAsset
   }
 }
 
+/** Reads through a clip whose header gives no length, as in recordings made in a browser, so it can loop. */
+async function measureDuration(blob: Blob): Promise<number> {
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try { return await input.computeDuration(); } finally { input.dispose(); }
+}
+
 async function decodeAsset(meta: AssetMeta, blob: Blob, url: string): Promise<RuntimeAsset> {
   const a: RuntimeAsset = { meta, blob, url };
   if (meta.kind === 'image') {
@@ -75,7 +82,7 @@ async function decodeAsset(meta: AssetMeta, blob: Blob, url: string): Promise<Ru
       v.onerror = () => reject(new Error(`This browser cannot play ${meta.name}. Try an H.264 MP4 or WebM.`));
       v.src = url;
     });
-    a.video = { duration: v.duration, width: v.videoWidth, height: v.videoHeight };
+    a.video = { duration: Number.isFinite(v.duration) ? v.duration : await measureDuration(blob), width: v.videoWidth, height: v.videoHeight };
     v.removeAttribute('src');
   } else if (meta.kind === 'font') {
     // A weight range stops the browser from faking bold on single-weight files; variable fonts use their real axis.

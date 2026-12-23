@@ -304,9 +304,15 @@ over about 133 MB, which a four-minute song's stems exceed.
   passing the canvas to the encoder directly.
 - Video layers play a muted `<video>` in preview, kept within 0.3 s of the
   playhead. Export decodes the clip with Mediabunny and uses the exact frame
-  for each output frame.
+  for each output frame, decoded as wide as the layer draws it.
 - Browsers without an audio encoder export silent video; the export dialog
-  says so next to the download.
+  says so next to the download. Surround sound that no encoder takes is mixed
+  down to stereo.
+- Milkdrop needs WebGL2. Without it the preview shows a note in the layer, and
+  an export with a visible Milkdrop layer stops before the first frame. If the
+  browser takes the WebGL context away (a driver reset, for example), the
+  preview starts over once it is back, and an export stops with an error,
+  because its remaining frames would be wrong.
 - Effects read the composited 2D canvas into a WebGL2 texture and run one
   fragment shader. The preview draws the result back into the 2D canvas; the
   exporter captures the WebGL canvas directly, saving that full-frame copy

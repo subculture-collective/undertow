@@ -89,7 +89,9 @@ export function drawParticles(d: DrawCtx, b: Box, p: ParticlesProps, st: Particl
     snow: { minR: 2, maxR: 6, minV: 30, maxV: 90, hard: 0.55, alpha: 0.9, wobble: 35 },
   }[p.style];
   const a = (p.direction * Math.PI) / 180, dx = Math.cos(a), dy = Math.sin(a);
-  const pad = cfg.maxR * sizeK * 2 + cfg.wobble * u;
+  // Room for the largest particle at full bass. It must not follow the bass itself: after many wraps even a
+  // small change of the wrap width moves every particle a long way.
+  const pad = cfg.maxR * p.size * u * (1 + p.react * 0.5) * 2 + cfg.wobble * u;
   const W = b.w + pad * 2, H = b.h + pad * 2;
 
   for (let i = 0; i < n; i++) {

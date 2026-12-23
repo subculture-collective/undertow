@@ -29,7 +29,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 const luminance = (hex: string) => { const [r, g, b] = hexToRgb(hex); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; };
 
-function placeholder(d: DrawCtx, b: Box, label: string) {
+export function placeholder(d: DrawCtx, b: Box, label: string) {
   if (!d.preview) return;
   const { ctx, u } = d;
   ctx.save();
@@ -660,6 +660,7 @@ export function drawVu(d: DrawCtx, b: Box, p: VuProps, st: VuState) {
     return;
   }
 
+  const base = ctx.globalAlpha;
   const vertical = p.orientation === 'vertical';
   const along = vertical ? b.h : b.w, across = (vertical ? b.w : b.h) / 2;
   for (let c = 0; c < 2; c++) {
@@ -678,10 +679,10 @@ export function drawVu(d: DrawCtx, b: Box, p: VuProps, st: VuState) {
         ctx.fillStyle = zone(k);
         const lit = level >= s / n + 0.5 / n;
         const isPeak = p.peakHold && Math.abs(st.peak[c] - k) < 0.5 / n;
-        ctx.globalAlpha = lit || isPeak ? 1 : 0.12;
+        ctx.globalAlpha = base * (lit || isPeak ? 1 : 0.12);
         ctx.fillRect(r.x, r.y, r.w, r.h);
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = base;
     } else {
       const r = lane(0, 1);
       ctx.fillStyle = 'rgba(255,255,255,0.08)';

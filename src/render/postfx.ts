@@ -1,4 +1,5 @@
 import type { Effects } from '../effects';
+import { watchContext } from './glContext';
 
 /*
  * One WebGL2 pass over the composited frame: CRT curvature, chromatic aberration, scanlines, vignette, then grain.
@@ -89,6 +90,7 @@ function warnOnce(msg: string, e?: unknown) {
 /** Owns the WebGL2 context for the effects pass. Create it only when an effect is on. */
 export class PostFx {
   private canvas: HTMLCanvasElement;
+  readonly context: { restored: boolean };
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private tex: WebGLTexture;
@@ -110,6 +112,7 @@ export class PostFx {
 
   private constructor() {
     this.canvas = document.createElement('canvas');
+    this.context = watchContext(this.canvas);
     const gl = this.canvas.getContext('webgl2', {
       alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false,
     });

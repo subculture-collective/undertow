@@ -1,12 +1,12 @@
 import {
   AudioBufferSource, VideoSample, VideoSampleSource, QUALITY_HIGH, QUALITY_VERY_HIGH,
-  getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type AudioCodec, type VideoCodec,
+  canEncodeAudio, getFirstEncodableVideoCodec, type AudioCodec, type VideoCodec,
 } from 'mediabunny';
 import type { AudioTrack } from '../audio/analysis';
 import type { RuntimeAsset } from '../assets';
 import { Compositor, type DecodedFrame } from '../render/compositor';
 import { clipTime } from '../render/layers';
-import { loadPresets } from '../render/milkdrop';
+import { loadPresets, milkdropProblem } from '../render/milkdrop';
 import { ASPECTS, type AspectId, type Project, type VideoLayer } from '../types';
 import { builtinFontsReady } from '../fonts';
 import { ClipReader } from './clipReader';
@@ -139,7 +139,11 @@ export async function exportVideo(
       : `This browser cannot encode ${W}x${H} video. Try a lower resolution or Chrome.`);
   }
 
-  if (project.layers.some((l) => l.type === 'milkdrop' && l.visible)) await loadPresets();
+  if (project.layers.some((l) => l.type === 'milkdrop' && l.visible)) {
+    const problem = milkdropProblem();
+    if (problem) throw new Error(`${problem} Hide the Milkdrop layers to export without them, or export in another browser.`);
+    await loadPresets();
+  }
   await builtinFontsReady();
 
   const canvas = document.createElement('canvas');
@@ -157,13 +161,17 @@ export async function exportVideo(
   let audio: AudioBufferSource | null = null;
   let audioCodec: AudioCodec | null = null;
   if (track && o.includeAudio !== false) {
-    audioCodec = await getFirstEncodableAudioCodec([...codecs.audio], {
-      numberOfChannels: track.buffer.numberOfChannels, sampleRate: track.sampleRate,
-    });
-    if (audioCodec) {
-      audio = new AudioBufferSource({ codec: audioCodec, bitrate: QUALITY_HIGH });
-      output.addAudioTrack(audio);
-    } else console.warn('No encodable audio codec; exporting silent video.');
+    const { numberOfChannels, sampleRate } = track.buffer;
+    // Surround sound a codec can't take is mixed down to stereo before trying the next codec.
+    const mixes = numberOfChannels > 2 ? [numberOfChannels, 2] : [numberOfChannels];
+    for (const [codec, channels] of codecs.audio.flatMap((c) => mixes.map((n) => [c, n] as const))) {
+      if (!(await canEncodeAudio(codec, { numberOfChannels: channels, sampleRate }))) continue;
+      audioCodec = codec;
+      audio = new AudioBufferSource({ codec, bitrate: QUALITY_HIGH, transform: channels === numberOfChannels ? undefined : { numberOfChannels: channels } });
+      break;
+    }
+    if (audio) output.addAudioTrack(audio);
+    else console.warn('No encodable audio codec; exporting silent video.');
   }
 
   // Video layers read exact frames from their clips rather than a playing <video>.
@@ -177,7 +185,9 @@ export async function exportVideo(
       checkCancelled();
       const a = l.type === 'video' && l.visible ? assets[l.props.assetId ?? ''] : undefined;
       if (l.type !== 'video' || !a?.video) continue;
-      clips.push({ id: l.id, layer: l, duration: a.video.duration, reader: await ClipReader.open(a.blob, a.meta.name, W) });
+      // As wide as the clip is ever drawn: a landscape clip covering a portrait frame is scaled to its height.
+      const rect = l.rects[o.aspect], width = Math.ceil(Math.max(rect.w * W, (rect.h * H * a.video.width) / a.video.height));
+      clips.push({ id: l.id, layer: l, duration: a.video.duration, reader: await ClipReader.open(a.blob, a.meta.name, width) });
     }
     checkCancelled();
     await output.start();

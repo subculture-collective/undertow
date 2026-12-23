@@ -4,14 +4,19 @@ import type { RuntimeAsset } from '../assets';
 import { anyEffectOn } from '../effects';
 import type { AspectId, Layer, Project, VideoLayer } from '../types';
 import {
-  clipTime, drawImage, drawLyrics, drawSocials, drawSolid, drawSpectrum, drawText, drawVideo, drawVu, drawWaveform, type Box, type DrawCtx,
+  clipTime, drawImage, drawLyrics, drawSocials, drawSolid, drawSpectrum, drawText, drawVideo, drawVu, drawWaveform, placeholder, type Box, type DrawCtx,
 } from './layers';
-import { MilkInstance } from './milkdrop';
+import { GraphicsLost } from './glContext';
+import { MilkInstance, NO_WEBGL2 } from './milkdrop';
 import { activeTempo } from './presetPool';
 import { drawParticles } from './particles';
 import { PostFx } from './postfx';
 
 export type DecodedFrame = HTMLCanvasElement | OffscreenCanvas;
+
+/** A preview clip, with a small copy of its last frame to show while it seeks. */
+interface PreviewVideo { el: HTMLVideoElement; held: HTMLCanvasElement | null }
+const HELD_WIDTH = 640;
 
 export interface RenderInput {
   project: Project;
@@ -41,7 +46,9 @@ export interface RenderInput {
  */
 export class Compositor {
   private milk = new Map<string, MilkInstance>();
-  private videos = new Map<string, HTMLVideoElement>();
+  /** Set when a Milkdrop layer couldn't start, so it is tried only once rather than on every frame. */
+  private milkOff = false;
+  private videos = new Map<string, PreviewVideo>();
   private drawn = new Set<string>();
   private state = new Map<string, Record<string, unknown>>();
   private lastT = -1;
@@ -98,6 +105,7 @@ export class Compositor {
       try {
         this.drawLayer(sourced(layer), layer, box, r);
       } catch (e) {
+        if (e instanceof GraphicsLost) { ctx.restore(); throw e; }
         console.error(`layer ${layer.name} failed`, e);
       }
       ctx.restore();
@@ -106,32 +114,36 @@ export class Compositor {
     const fx = r.project.effects;
     let out: HTMLCanvasElement = ctx.canvas;
     if (fx && anyEffectOn(fx)) {
+      if (this.fx?.context.restored) { this.fx.dispose(); this.fx = undefined; }
       if (this.fx === undefined) this.fx = PostFx.create();
-      out = this.fx?.apply(ctx, fx, r.t, Math.min(1, Math.max(0, d.frame.bass)), !r.keepEffectsCanvas) ?? ctx.canvas;
+      const done = this.fx?.apply(ctx, fx, r.t, Math.min(1, Math.max(0, d.frame.bass)), !r.keepEffectsCanvas);
+      if (this.fx && !done && !r.preview) throw new GraphicsLost();
+      out = done ?? ctx.canvas;
     }
 
     for (const [id, m] of this.milk) if (!live.has(id)) { m.dispose(); this.milk.delete(id); }
     for (const [id, v] of this.videos) {
-      if (!live.has(id)) { stopVideo(v); this.videos.delete(id); } else if (!this.drawn.has(id)) v.pause();
+      if (!live.has(id)) { stopVideo(v.el); this.videos.delete(id); } else if (!this.drawn.has(id)) v.el.pause();
     }
     return out;
   }
 
   /** Keeps a preview <video> near the playhead: free-running while playing, seeking exactly while paused. */
-  private previewVideo(layer: VideoLayer, r: RenderInput): HTMLVideoElement | null {
+  private previewVideo(layer: VideoLayer, r: RenderInput): { frame: CanvasImageSource; w: number; h: number } | null {
     const asset = r.assets[layer.props.assetId ?? ''];
-    let el = this.videos.get(layer.id);
-    if (!asset?.video) { if (el) { stopVideo(el); this.videos.delete(layer.id); } return null; }
-    if (el?.src !== asset.url) {
-      if (el) stopVideo(el);
-      el = document.createElement('video');
+    let v = this.videos.get(layer.id);
+    if (!asset?.video) { if (v) { stopVideo(v.el); this.videos.delete(layer.id); } return null; }
+    if (v?.el.src !== asset.url) {
+      if (v) stopVideo(v.el);
+      const el = document.createElement('video');
       el.muted = true;
       el.loop = true;
       el.playsInline = true;
       el.preload = 'auto';
       el.src = asset.url;
-      this.videos.set(layer.id, el);
+      this.videos.set(layer.id, (v = { el, held: null }));
     }
+    const { el } = v;
     const dur = asset.video.duration;
     const want = clipTime(layer.props, dur, r.t);
     let drift = Math.abs(el.currentTime - want);
@@ -144,7 +156,12 @@ export class Compositor {
       if (!el.paused) el.pause();
       if (drift > 0.02 && !el.seeking) el.currentTime = want;
     }
-    return el.readyState >= 2 ? el : null;
+    // Seeking, and looping back to the start, leave the element without a frame for a moment.
+    if (el.readyState < 2) return v.held && { frame: v.held, w: v.held.width, h: v.held.height };
+    const k = Math.min(1, HELD_WIDTH / el.videoWidth);
+    v.held ??= Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(el.videoWidth * k)), height: Math.max(1, Math.round(el.videoHeight * k)) });
+    v.held.getContext('2d')!.drawImage(el, 0, 0, v.held.width, v.held.height);
+    return { frame: el, w: el.videoWidth, h: el.videoHeight };
   }
 
   private st(id: string) {
@@ -161,15 +178,25 @@ export class Compositor {
           const f = r.videoFrames.get(layer.id) ?? null;
           return drawVideo(d, box, layer.props, f, f && { w: f.width, h: f.height }, this.st(layer.id));
         }
-        const el = this.previewVideo(layer, r);
-        return drawVideo(d, box, layer.props, el, el && { w: el.videoWidth, h: el.videoHeight }, this.st(layer.id));
+        const v = this.previewVideo(layer, r);
+        return drawVideo(d, box, layer.props, v && v.frame, v, this.st(layer.id));
       }
       case 'particles': return drawParticles(d, box, layer.props, this.st(layer.id));
       case 'milkdrop': {
         const k = r.milkScale ?? 1;
         const w = Math.max(2, Math.round(box.w * k)), h = Math.max(2, Math.round(box.h * k));
         let m = this.milk.get(layer.id);
-        if (!m) this.milk.set(layer.id, (m = new MilkInstance(w, h)));
+        if (m?.context.restored) { m.dispose(); this.milk.delete(layer.id); m = undefined; }
+        if (!m && !this.milkOff) {
+          try {
+            this.milk.set(layer.id, (m = new MilkInstance(w, h)));
+          } catch (e) {
+            this.milkOff = true;
+            console.warn(NO_WEBGL2, e);
+          }
+        }
+        if (!m) return placeholder(d, box, NO_WEBGL2);
+        if (m.lost) { if (r.preview) return; throw new GraphicsLost(); }
         m.resize(w, h);
         if (m.render(layer.props, d.t, d.dt, d.frame, activeTempo(r.project))) this.ctx.drawImage(m.canvas, box.x, box.y, box.w, box.h);
         return;
@@ -189,7 +216,7 @@ export class Compositor {
   dispose() {
     for (const m of this.milk.values()) m.dispose();
     this.milk.clear();
-    for (const v of this.videos.values()) stopVideo(v);
+    for (const v of this.videos.values()) stopVideo(v.el);
     this.videos.clear();
     this.fx?.dispose();
     this.fx = undefined;

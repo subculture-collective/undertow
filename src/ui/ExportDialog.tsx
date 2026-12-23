@@ -10,7 +10,7 @@ import { ASPECTS, ASPECT_IDS, type AspectId } from '../types';
 import { BRAND, visibleLink } from '../brand';
 import { PatreonButton } from './Brand';
 import { Row, Select } from './controls';
-import { audioEl, fmtTime } from './player';
+import { audioEl, currentTime, fmtTime } from './player';
 import { RenderRow } from './RendersDialog';
 import { Icon } from './icons';
 import { Modal } from './Modal';
@@ -80,6 +80,9 @@ export function ExportDialog({ onClose, onSignIn, onBilling }: { onClose: () => 
   const [where, setWhere] = useState<Where>('local');
   const [usage, setUsage] = useState<Usage | null>(null);
   const [upload, setUpload] = useState<{ sent: number; total: number; aspect: AspectId } | null>(null);
+  // Set before anything is sent, so a second click can't create, and charge for, the same job again.
+  const [submitting, setSubmitting] = useState(false);
+  const submittingNow = useRef(false);
   const [submitted, setSubmitted] = useState<string[]>([]);
   const jobs = useRenders((s) => s.jobs);
   useEffect(() => {
@@ -89,8 +92,11 @@ export function ExportDialog({ onClose, onSignIn, onBilling }: { onClose: () => 
   const minutesLeft = usage && limits ? Math.max(0, limits.renderMinutesPerMonth * 60 - usage.renderSecondsThisMonth) / 60 : 0;
   const cloudAllowed = !!limits && limits.renderMinutesPerMonth > 0;
 
-  const start = range === 'full' ? 0 : Math.min(audioEl.currentTime || 0, Math.max(0, duration - 1));
-  const end = range === 'full' ? duration : Math.min(duration, start + 15);
+  const [playhead] = useState(currentTime);
+  // Without a song there is no end to stop at.
+  const from = track ? Math.min(playhead, Math.max(0, duration - 1)) : playhead;
+  const start = range === 'full' ? 0 : from;
+  const end = range === 'full' ? duration : track ? Math.min(duration, from + 15) : from + 15;
 
   const run = async () => {
     if (abort.current) return;
@@ -120,6 +126,9 @@ export function ExportDialog({ onClose, onSignIn, onBilling }: { onClose: () => 
   };
 
   const runCloud = async () => {
+    if (submittingNow.current) return;
+    submittingNow.current = true;
+    setSubmitting(true);
     setError(''); setSubmitted([]);
     try {
       for (const aspect of aspects) {
@@ -132,11 +141,13 @@ export function ExportDialog({ onClose, onSignIn, onBilling }: { onClose: () => 
       setError((e as Error).message);
     } finally {
       setUpload(null);
+      setSubmitting(false);
+      submittingNow.current = false;
     }
   };
 
-  const base = project.name.replace(/[^\w\- ]+/g, '').trim() || 'visualizer';
-  const busy = rendering || !!upload;
+  const base = project.name.replace(/[^\p{L}\p{M}\p{N}_\- ]+/gu, '').replace(/ +/g, ' ').trim() || 'visualizer';
+  const busy = rendering || submitting;
   const cloudSeconds = Math.ceil(end - start) * aspects.length;
   const tooBig = where === 'cloud' && !!limits && shortSide > limits.renderMaxShortSide;
   const tooLong = where === 'cloud' && !!limits && end - start > limits.renderMaxSeconds;
@@ -203,7 +214,7 @@ export function ExportDialog({ onClose, onSignIn, onBilling }: { onClose: () => 
         </p>
       )}
       <Select label="Length" value={range} onChange={setRange}
-        options={[['full', track ? `Whole song (${fmtTime(duration)})` : `Silent video (${fmtTime(duration)})`], ['preview', `15 s from playhead (${fmtTime(start)})`]] as const} />
+        options={[['full', track ? `Whole song (${fmtTime(duration)})` : `Silent video (${fmtTime(duration)})`], ['preview', `15 s from playhead (${fmtTime(from)})`]] as const} />
 
       {upload && (
         <div className="progress">
@@ -246,11 +257,11 @@ export function ExportDialog({ onClose, onSignIn, onBilling }: { onClose: () => 
         {rendering
           ? <button onClick={() => abort.current?.abort()}>Cancel</button>
           : <>
-              <button onClick={onClose} disabled={!!upload}>Close</button>
+              <button onClick={onClose} disabled={submitting}>Close</button>
               {where === 'local'
                 ? <button className="primary" disabled={!aspects.length} onClick={run}>Render</button>
                 : <button className="primary" disabled={!aspects.length || !cloudAllowed || busy || tooBig || tooLong || noMinutes} onClick={runCloud}>
-                    {upload ? 'Uploading…' : 'Render in the cloud'}
+                    {upload ? 'Uploading…' : submitting ? 'Starting…' : 'Render in the cloud'}
                   </button>}
             </>}
       </div>
