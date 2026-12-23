@@ -4,8 +4,8 @@ Undertow ships as one container (`Dockerfile`), plus Postgres. The container app
 
 ## Preview placement
 
-The preview runs on Dozor at `/srv/apps/undertow`, listening on
-`10.0.0.57:3040`. Almaz serves `https://undertow.subcult.tv` through Caddy and
+The preview runs on the production server at `/srv/apps/undertow`, listening on
+`192.0.2.57:3040`. The edge server serves `https://undertow.subcult.tv` through Caddy and
 Cloudflare. The editor is publicly accessible and account routes use Undertow's
 own authentication. The API, worker and PostgreSQL run as the `undertow`
 Compose project. The following capacity snapshot informed the original placement
@@ -13,11 +13,11 @@ on September 29. Check current capacity before adding workers.
 
 | Host | Load average (1 min) | Cores | Memory free | Notes |
 |---|---|---|---|---|
-| NUC | 3.14 | 4 threads | 12 GiB | `/srv` 84% full |
-| Almaz | 6.93 | 8 threads | 16 GiB | GTX 1080 present, but `nvidia-smi` found no device |
-| Dozor | 0.79 | 4 cores | 9.3 GiB | 60 GiB disk free |
+| App server | 3.14 | 4 threads | 12 GiB | `/srv` 84% full |
+| Edge server | 6.93 | 8 threads | 16 GiB | GTX 1080 present, but `nvidia-smi` found no device |
+| Production server | 0.79 | 4 cores | 9.3 GiB | 60 GiB disk free |
 
-Dozor has the most headroom. Its main job is central monitoring, so `deploy/compose.yml` caps the API at 512 MB and one CPU, and Postgres at 1 GB and one CPU. The API port binds to `127.0.0.1:8787` unless `UNDERTOW_BIND` says otherwise. When the edge runs on another host, bind to the LAN address the edge reaches, such as `10.0.0.57:3040`. The render worker is a separate container that pulls jobs from Postgres. It can start on Dozor with a two-CPU cap and move to another host later without changing the API.
+The production server has the most headroom. Its main job is central monitoring, so `deploy/compose.yml` caps the API at 512 MB and one CPU, and Postgres at 1 GB and one CPU. The API port binds to `127.0.0.1:8787` unless `UNDERTOW_BIND` says otherwise. When the edge runs on another host, bind to the LAN address the edge reaches, such as `192.0.2.57:3040`. The render worker is a separate container that pulls jobs from Postgres. It can start on the production server with a two-CPU cap and move to another host later without changing the API.
 
 After deploying, update the canonical host notes (see the homelab documentation policy) with the placement, the resource limits and a backup and rollback record.
 
@@ -46,7 +46,7 @@ Cloudflare rejects request bodies over 100 MB. The editor uploads render files i
 The `worker` service in `deploy/compose.yml` renders queued jobs. How it works and how it fails are covered in [rendering.md](rendering.md).
 
 - Set `WORKER_SECRET` in `deploy/undertow.env` (`openssl rand -hex 24`). The API and the worker must share the same value.
-- The worker image is amd64 only, because Google publishes Chrome for Linux on amd64 only. Dozor is amd64.
+- The worker image is amd64 only, because Google publishes Chrome for Linux on amd64 only. The production server is amd64.
 - Render files live in the `undertow-renders` volume. Include it in backups only if you want finished videos to survive a restore. Outputs expire after `RENDER_OUTPUT_DAYS` anyway.
 - The worker is capped at 2 CPUs and 2 GB of memory and runs one job at a time. To render faster or in parallel, run more workers on a host with spare capacity. They only need to reach the API.
 
@@ -133,7 +133,7 @@ EDITOR_URL=http://localhost:5173 npm --prefix server run worker   # cloud render
 
 Confirmation and reset links appear in the API log.
 
-## Backup and restore on Dozor
+## Backup and restore on the production server
 
 `undertow-postgres-backup.timer` runs nightly. Its service calls
 `/usr/local/sbin/backup-undertow-postgres`, writes custom-format dumps under
@@ -141,7 +141,7 @@ Confirmation and reset links appear in the API log.
 with `pg_restore --list`, and records `SHA256SUMS`. The recovery HDD is on the
 same host. An off-host backup remains additional recovery work.
 
-Check the service and the chosen backup on Dozor:
+Check the service and the chosen backup on the production server:
 
 ```sh
 systemctl show undertow-postgres-backup.service -p Result -p ExecMainStatus
@@ -151,7 +151,7 @@ sudo sh -c 'cd /srv/recovery/backups/undertow-postgres/<timestamp> && sha256sum 
 ```
 
 Restore into a new database first. Keep the live database intact while checking
-the dump. On Dozor, with the timestamp substituted:
+the dump. On the production server, with the timestamp substituted:
 
 ```sh
 restore_database="undertow_restore_check_$(date -u +%Y%m%d%H%M%S)"

@@ -25,7 +25,7 @@ takes a native consistent custom-format PostgreSQL dump plus the quiescent rende
 archive. Source data and volumes stay in place.
 
 The hook backs up those files, the original environment store and deployment
-configuration through Dozor's existing encrypted Restic repository on Kvant.
+configuration through the production server's existing encrypted Restic repository on the development host.
 It references the existing password file; it does not copy a password into CI or
 source. Both archives are retrieved and compared byte-for-byte. The database is
 restored into a new disposable PostgreSQL instance using the live database's

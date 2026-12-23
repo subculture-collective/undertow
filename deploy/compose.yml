@@ -1,4 +1,4 @@
-# Production stack for one host (proposed: Dozor, behind the Almaz edge).
+# Production stack for one host (proposed: the production server, behind the edge server).
 # Limits keep Undertow from competing with monitoring on a shared host.
 #   docker compose -f deploy/compose.yml --env-file deploy/undertow.env up -d --build
 services:
@@ -9,7 +9,7 @@ services:
     environment:
       DATABASE_URL: postgres://undertow:${POSTGRES_PASSWORD}@db:5432/undertow
     ports:
-      # The edge proxies to this. Loopback by default; set UNDERTOW_BIND (e.g. 10.0.0.57:3040) when the edge is another host.
+      # The edge proxies to this. Loopback by default; set UNDERTOW_BIND (e.g. 192.0.2.57:3040) when the edge is another host.
       - "${UNDERTOW_BIND:-127.0.0.1:8787}:8787"
     volumes:
       - undertow-renders:/app/server/data/renders

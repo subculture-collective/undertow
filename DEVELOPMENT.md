@@ -281,7 +281,7 @@ Cache API (`undertow-models-v1`). onnxruntime-web's WebAssembly runtime
 separates a song. The site isn't cross-origin isolated, so it runs on one
 thread.
 
-Measured 2026-11-10 in headless Chromium 158 on Kvant (Ryzen 9 9900X, busy:
+Measured 2026-11-10 in headless Chromium 158 on the development host (Ryzen 9 9900X, busy:
 load average 40–55), single-threaded WebAssembly, a 3:41 song. In the editor,
 separating took 34 s (38 s including loading the model from a local server
 and saving), and
@@ -312,7 +312,7 @@ over about 133 MB, which a four-minute song's stems exceed.
   (its readback fallback still copies first). Grain is seeded from the frame
   time, so two exports decode to the same frames. Without WebGL2 the frame
   renders without effects and the console warns once. Measured 2026-11-10,
-  Chromium 158 headless on Kvant (AMD Radeon iGPU through ANGLE GL; load
+  Chromium 158 headless on the development host (AMD Radeon iGPU through ANGLE GL; load
   average about 29), 1080p30, 4 s, six rounds each: effects off 10.0 ms/frame;
   all four effects on 12.1 ms/frame with direct capture (21% slower, median
   20%), against 13.3 ms/frame when the result was copied back first (33%).
