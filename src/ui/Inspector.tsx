@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { fontFamily, fontLabel } from '../assets';
+import { fontFamily, fontLabel, kindOf } from '../assets';
 import { EFFECT_RANGES as FX, defaultEffects } from '../effects';
 import { resolveFont } from '../fonts';
 import { spectrumBands } from '../render/layers';
@@ -15,7 +15,8 @@ import {
   ASPECTS, ASPECT_IDS, BUILTIN_FONTS, type AssetKind, type BlendMode, type Layer, type MilkdropProps, type ParticleStyle, type ParticlesProps,
   type SocialPlatform, type TextStyle,
 } from '../types';
-import { Color, NumberInput, Row, Select, Slider, Toggle } from './controls';
+import { noticeAsk } from './ask';
+import { Color, NumberField, NumberInput, Row, Select, Slider, Toggle } from './controls';
 import { Icon } from './icons';
 import { editLayerTiming } from './LyricTimingEditor';
 
@@ -34,6 +35,8 @@ const PARTICLE_STYLES: Record<ParticleStyle, { label: string; preset: Partial<Pa
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const range = ([min, max]: [number, number]) => ({ min, max });
 
+const KIND_NAME: Record<AssetKind, string> = { image: 'an image', video: 'a video clip', lyrics: 'a lyrics file', audio: 'a song', font: 'a font' };
+
 function AssetPicker({ kind, value, onChange, accept }: { kind: AssetKind; value: string | null; onChange: (id: string | null) => void; accept: string }) {
   const assets = useStore((s) => s.assets);
   const importFiles = useStore((s) => s.importFiles);
@@ -47,9 +50,16 @@ function AssetPicker({ kind, value, onChange, accept }: { kind: AssetKind; value
       </select>
       <button onClick={() => input.current?.click()}>Upload…</button>
       <input ref={input} type="file" accept={accept} hidden onChange={async (e) => {
-        const [a] = await importFiles([...(e.target.files ?? [])]);
-        if (a) onChange(a.meta.id);
+        const file = e.target.files?.[0];
         e.target.value = '';
+        if (!file) return;
+        // The file dialog's filter is only a suggestion.
+        if (kindOf(file) !== kind) {
+          void noticeAsk({ title: `“${file.name}” isn’t ${KIND_NAME[kind]}`, body: `Choose ${KIND_NAME[kind]} for this layer. To add other files, use Add files or drop them anywhere.` });
+          return;
+        }
+        const [a] = await importFiles([file]);
+        if (a) onChange(a.meta.id);
       }} />
     </Row>
   );
@@ -133,6 +143,8 @@ function TempoFields({ fallback }: { fallback: number }) {
   const setTempo = useStore((s) => s.setTempo);
   if (!audioId) return <p className="hint">Add a song to detect its tempo. Until then presets change every {fallback}s.</p>;
   const edit = (patch: { bpm?: number; offset?: number }) => {
+    // A typed value can arrive late, after another song or project replaced this one.
+    if (useStore.getState().project.audioAssetId !== audioId) return;
     const base = tempo ?? { bpm: 120, offset: 0, audioAssetId: audioId, manual: true };
     const bpm = Math.min(300, Math.max(30, patch.bpm ?? base.bpm));
     // Up to a bar, so the first beat can be moved onto the downbeat.
@@ -145,8 +157,8 @@ function TempoFields({ fallback }: { fallback: number }) {
       <p className="warn">No steady beat found, so presets change every {fallback}s. Enter the tempo to use bars.</p>
     )}
     <Row label="Tempo (BPM)" group>
-      <input type="number" aria-label="Tempo in beats per minute" step={0.1} min={30} max={300}
-        value={tempo ? Math.round(tempo.bpm * 10) / 10 : ''} placeholder="—" onChange={(e) => e.target.value && edit({ bpm: Number(e.target.value) })} />
+      <NumberField aria-label="Tempo in beats per minute" step={0.1} min={30} max={300}
+        value={tempo ? Math.round(tempo.bpm * 10) / 10 : null} placeholder="—" onChange={(bpm) => edit({ bpm })} />
       <button title="Half the tempo" disabled={!tempo} onClick={() => tempo && edit({ bpm: tempo.bpm / 2 })}>½×</button>
       <button title="Double the tempo" disabled={!tempo} onClick={() => tempo && edit({ bpm: tempo.bpm * 2 })}>2×</button>
     </Row>
@@ -433,7 +445,11 @@ export function Inspector() {
   }
 
   const r = layer.rects[aspect], A = ASPECTS[aspect];
-  const setPx = (k: 'x' | 'y' | 'w' | 'h', v: number) => setRect(layer.id, aspect, { ...r, [k]: v / (k === 'x' || k === 'w' ? A.w : A.h) });
+  const setPx = (k: 'x' | 'y' | 'w' | 'h', v: number) => {
+    const part = v / (k === 'x' || k === 'w' ? A.w : A.h);
+    // The smallest size the stage's handles allow; a layer without one can't be seen or picked.
+    setRect(layer.id, aspect, { ...r, [k]: k === 'w' || k === 'h' ? Math.max(0.01, part) : part });
+  };
 
   return (
     <aside className="inspector">

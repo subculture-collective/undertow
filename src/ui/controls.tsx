@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
+import { hexColor } from '../projectShape';
 
 /** A labelled form row. `group` is for rows holding several labelled controls, where a wrapping <label> would be
  *  invalid and clicking the row's label would toggle the first of them. */
@@ -19,6 +20,40 @@ export function Row({ label, group = false, children }: { label: string; group?:
   );
 }
 
+/**
+ * Text being typed into a field. It reaches the project on Enter or when the field is left, so half-typed values
+ * ("-", or the 1 of 128) never do. `apply` is kept from when typing began: a click on another layer changes what
+ * the field edits just before it loses focus.
+ */
+function useDraft(apply: (text: string) => void) {
+  const [text, setText] = useState<string | null>(null);
+  const typing = useRef<{ text: string; apply: (text: string) => void } | null>(null);
+  const drop = () => { typing.current = null; setText(null); };
+  const commit = () => { const t = typing.current; drop(); t?.apply(t.text); };
+  // Selecting something else on the stage can remove the field before it loses focus.
+  useEffect(() => () => { const t = typing.current; typing.current = null; t?.apply(t.text); }, []);
+  return {
+    text, drop,
+    type: (next: string) => { typing.current = { text: next, apply: typing.current?.apply ?? apply }; setText(next); },
+    handlers: { onBlur: commit, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter') commit(); } },
+  };
+}
+
+/** A number box. Typing is applied on Enter or when leaving it; the arrow keys and the spinner apply at once. */
+export function NumberField({ value, onChange, ...rest }: { value: number | null; onChange: (v: number) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  // An empty or unfinished number keeps the old value.
+  const apply = (text: string) => { if (text.trim() && Number.isFinite(Number(text))) onChange(Number(text)); };
+  const draft = useDraft(apply);
+  return (
+    <input {...rest} type="number" value={draft.text ?? value ?? ''} {...draft.handlers} onChange={(e) => {
+      // Steps come without an input type, or in Firefox as a replacement.
+      const how = (e.nativeEvent as InputEvent).inputType;
+      if (how && how !== 'insertReplacementText') draft.type(e.target.value);
+      else { draft.drop(); apply(e.target.value); }
+    }} />
+  );
+}
+
 export function Slider({ label, value, min, max, step = 0.01, onChange, format }: {
   label: string; value: number; min: number; max: number; step?: number;
   onChange: (v: number) => void; format?: (v: number) => string;
@@ -32,10 +67,11 @@ export function Slider({ label, value, min, max, step = 0.01, onChange, format }
 }
 
 export function Color({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const draft = useDraft((text) => { const c = hexColor(text); if (c) onChange(c); });
   return (
     <Row label={label}>
       <input type="color" value={value.slice(0, 7)} onChange={(e) => onChange(e.target.value)} />
-      <input className="hex" value={value} onChange={(e) => onChange(e.target.value)} />
+      <input className="hex" value={draft.text ?? value} {...draft.handlers} onChange={(e) => draft.type(e.target.value)} />
     </Row>
   );
 }
@@ -67,7 +103,7 @@ export function Toggle({ label, value, onChange }: { label: string; value: boole
 export function NumberInput({ label, value, step = 1, onChange }: { label: string; value: number; step?: number; onChange: (v: number) => void }) {
   return (
     <Row label={label}>
-      <input type="number" step={step} value={Math.round(value * 100) / 100} onChange={(e) => onChange(Number(e.target.value))} />
+      <NumberField step={step} value={Math.round(value * 100) / 100} onChange={onChange} />
     </Row>
   );
 }
