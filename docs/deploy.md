@@ -115,9 +115,12 @@ An earlier sandbox under the subculture-collective account still holds its
 objects, with webhook delivery disabled.
 
 Creator access requires an active subscription, a paid latest invoice and an
-unexpired paid period. Cancellation at period end preserves that period. A past
-due or paused subscription loses cloud access. Billing must be cancelled before
-account deletion; open Checkout sessions are expired before deletion begins.
+unexpired paid period. While Stripe processes a renewal, access continues for up
+to three days after the paid period ends. A failed charge makes the subscription
+past due, which ends access. Cancellation at period end preserves the paid
+period, without extra days. A past due or paused subscription loses cloud
+access. Billing must be cancelled before account deletion; open Checkout
+sessions are expired before deletion begins.
 
 ## Local development
 

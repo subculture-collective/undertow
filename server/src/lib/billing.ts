@@ -85,13 +85,17 @@ export class Billing {
     subscriptions.sort((a, b) => Number(terminal.has(a.status)) - Number(terminal.has(b.status)) || b.created - a.created);
     const sub = subscriptions[0];
     const item = sub?.items.data.find((i) => i.price.id === this.config.priceId && i.quantity === 1);
-    const invoice = sub?.latest_invoice;
-    const paid = typeof invoice === 'object' && invoice !== null && invoice.status === 'paid';
+    const invoice = typeof sub?.latest_invoice === 'object' ? sub.latest_invoice : null;
+    const paid = invoice?.status === 'paid';
+    const renewing = invoice?.billing_reason === 'subscription_cycle' && (invoice.status === 'draft' || invoice.status === 'open');
+    const cancelling = !!sub && (sub.cancel_at_period_end || sub.cancel_at != null);
+    // Until a renewal is paid, the paid period is the previous one, so the grace period counts from its end.
+    const periodEnd = item && (renewing && !cancelling ? item.current_period_start : Math.min(item.current_period_end, sub?.cancel_at ?? Infinity));
     return {
       subscriptionId: sub?.id ?? null, status: sub?.status ?? 'none',
-      periodEnd: item ? new Date(Math.min(item.current_period_end, sub?.cancel_at ?? Infinity) * 1000) : null,
-      cancelAtPeriodEnd: !!sub && (sub.cancel_at_period_end || sub.cancel_at != null),
-      paused: !!sub?.pause_collection || !!sub && (!paid || !item || sub.items.data.length !== 1),
+      periodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
+      cancelAtPeriodEnd: cancelling,
+      paused: !!sub?.pause_collection || !!sub && (!(paid || renewing) || !item || sub.items.data.length !== 1),
     };
   }
 

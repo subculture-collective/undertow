@@ -17,7 +17,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
   let key: string;
   let billing: InstanceType<typeof import('../src/lib/billing.js').Billing>;
   let stripeServer: ReturnType<typeof createServer>;
-  let stripeState: { status: string | null; cancel: boolean; cancelAt: number | null; paused: boolean; paid: boolean; price: string; periodEnd: number; checkoutCount: number; open: boolean; fail: boolean; paidWhileListing: boolean };
+  let stripeState: { status: string | null; cancel: boolean; cancelAt: number | null; paused: boolean; paid: boolean; renewal: 'draft' | 'open' | 'void' | null; price: string; periodStart: number; periodEnd: number; checkoutCount: number; open: boolean; fail: boolean; paidWhileListing: boolean };
   const owner = 'test-owner';
   const secret = 'test-worker-secret-at-least-16';
   const oldToken = 'rjt_old';
@@ -42,8 +42,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
       if (url.pathname === '/v1/customers') return send({ id: 'cus_test', livemode: false });
       if (url.pathname === '/v1/subscriptions') {
         if (stripeState.fail) { res.statusCode = 500; return send({ error: { type: 'api_error', message: 'temporary failure' } }); }
-        return send({ object: 'list', has_more: false, data: stripeState.status ? [{ id: 'sub_test', object: 'subscription', customer: 'cus_test', livemode: false, status: stripeState.status, latest_invoice: { status: stripeState.paid ? 'paid' : 'open' }, created: 100, cancel_at_period_end: stripeState.cancel, cancel_at: stripeState.cancelAt, pause_collection: stripeState.paused ? { behavior: 'void' } : null,
-          items: { data: [{ price: { id: stripeState.price }, quantity: 1, current_period_end: stripeState.periodEnd }] } }] : [] });
+        return send({ object: 'list', has_more: false, data: stripeState.status ? [{ id: 'sub_test', object: 'subscription', customer: 'cus_test', livemode: false, status: stripeState.status, latest_invoice: stripeState.renewal ? { status: stripeState.renewal, billing_reason: 'subscription_cycle' } : { status: stripeState.paid ? 'paid' : 'open', billing_reason: 'subscription_create' }, created: 100, cancel_at_period_end: stripeState.cancel, cancel_at: stripeState.cancelAt, pause_collection: stripeState.paused ? { behavior: 'void' } : null,
+          items: { data: [{ price: { id: stripeState.price }, quantity: 1, current_period_start: stripeState.periodStart, current_period_end: stripeState.periodEnd }] } }] : [] });
       }
       if (url.pathname === '/v1/checkout/sessions' && req.method === 'GET') {
         // The customer pays just before the open sessions are listed, so the list no longer has it.
@@ -78,7 +78,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
     await database.db.insert(schema.profile).values({ userId: owner, plan: 'creator' });
     const auth = (await import('../src/auth.js')).auth;
     key = (await auth.api.createApiKey({ body: { userId: owner, name: 'Tests' } })).key;
-    stripeState = { status: null, cancel: false, cancelAt: null, paused: false, paid: true, price: 'price_creator', periodEnd: Math.floor(Date.now() / 1000) + 86400, checkoutCount: 0, open: false, fail: false, paidWhileListing: false };
+    stripeState = { status: null, cancel: false, cancelAt: null, paused: false, paid: true, renewal: null, price: 'price_creator', periodStart: Math.floor(Date.now() / 1000) - 60, periodEnd: Math.floor(Date.now() / 1000) + 86400, checkoutCount: 0, open: false, fail: false, paidWhileListing: false };
     await database.db.delete(schema.billingEvent);
   });
   afterAll(async () => { if (database) await database.pool.end(); if (stripeServer) await new Promise<void>((resolve) => stripeServer.close(() => resolve())); if (dir) await rm(dir, { recursive: true, force: true }); });
@@ -155,6 +155,28 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)('API reliability with disposable
     stripeState.price = 'price_creator'; stripeState.paused = true;
     expect((await billing.status(owner)).creator).toBe(false);
     stripeState.paused = false; stripeState.paid = false;
+    expect((await billing.status(owner)).creator).toBe(false);
+  });
+  it('keeps Creator while a renewal is processed, for at most three days, and ends it when the charge fails', async () => {
+    await billing.checkout(owner);
+    const plan = async () => (await database.db.query.profile.findFirst())?.plan;
+    stripeState.status = 'active'; stripeState.renewal = 'draft';
+    await webhook('evt_renewal_draft');
+    expect(await plan()).toBe('creator');
+    stripeState.renewal = 'open';
+    expect((await billing.status(owner)).creator).toBe(true);
+    // Cancelling during those minutes still shows the end of the new period.
+    stripeState.cancel = true;
+    const cancelled = await billing.status(owner);
+    expect(cancelled.creator).toBe(true);
+    expect(cancelled.periodEnd).toBe(new Date(stripeState.periodEnd * 1000).toISOString());
+    stripeState.cancel = false; stripeState.status = 'past_due';
+    await webhook('evt_renewal_failed');
+    expect(await plan()).toBe('free');
+    // An invoice Stripe can't finalize stays in draft while the subscription stays active.
+    stripeState.status = 'active'; stripeState.renewal = 'draft'; stripeState.periodStart -= 3 * 86400;
+    expect((await billing.status(owner)).creator).toBe(false);
+    stripeState.periodStart += 3 * 86400; stripeState.renewal = 'void';
     expect((await billing.status(owner)).creator).toBe(false);
   });
   it('rejects stale progress, output and failure without deleting the current claim files', async () => {

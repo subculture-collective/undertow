@@ -24,10 +24,11 @@ The built-in fonts (Inter, Nunito Sans, Jost, Gelasio, Anton and Courier Prime) 
 
 Plans are defined in `server/src/lib/plans.ts`. Creator is a monthly Stripe
 subscription, managed through Account → Billing. Access requires an active
-subscription with a paid invoice and an unexpired period. Past-due, unpaid,
-paused and cancelled subscriptions cannot create new cloud renders. Cancellation
-at period end retains access through that paid period. Quotas reset on the first
-day of each UTC calendar month, independently of the subscription renewal date.
+subscription with a paid invoice and an unexpired period, or a renewal that
+Stripe is still processing (up to three days). Past-due, unpaid, paused and
+cancelled subscriptions cannot create new cloud renders. Cancellation at period
+end retains access through that paid period. Quotas reset on the first day of
+each UTC calendar month, independently of the subscription renewal date.
 
 Creation locks the account row and checks monthly minutes and the active-job
 limit in the insertion transaction. Concurrent requests share that reservation.
