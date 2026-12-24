@@ -16,17 +16,17 @@
     "worker:start": "node --env-file-if-exists=.env dist/worker/index.js"
   },
   "dependencies": {
-    "@better-auth/api-key": "^1.7.30",
-    "@hono/node-server": "^2.1.11",
-    "@hono/zod-openapi": "^1.6.4",
-    "@scalar/hono-api-reference": "^0.12.31",
+    "@better-auth/api-key": "^1.7.31",
+    "@hono/node-server": "^2.1.13",
+    "@hono/zod-openapi": "^1.6.5",
+    "@scalar/hono-api-reference": "^0.12.34",
     "better-auth": "^1.7.15",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.13.27",
-    "nodemailer": "^10.6.7",
+    "nodemailer": "^10.6.10",
     "pg": "^8.23.0",
-    "playwright-core": "^1.66.0",
-    "stripe": "^23.3.0",
+    "playwright-core": "^1.66.1",
+    "stripe": "^23.4.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -35,7 +35,7 @@
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "overrides": {
     "@esbuild-kit/core-utils": {
