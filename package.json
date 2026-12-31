@@ -25,7 +25,7 @@
     "@fontsource/anton": "^5.3.1",
     "@fontsource/courier-prime": "^5.3.1",
     "@huggingface/transformers": "^4.3.2",
-    "better-auth": "^1.7.31",
+    "better-auth": "^1.7.32",
     "butterchurn": "^2.6.7",
     "butterchurn-presets": "^2.4.7",
     "mediabunny": "^1.60.0",
@@ -33,15 +33,15 @@
     "openapi-fetch": "^0.17.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "simple-icons": "^16.41.0",
-    "zustand": "^5.0.15"
+    "simple-icons": "^16.42.0",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "private": true,
